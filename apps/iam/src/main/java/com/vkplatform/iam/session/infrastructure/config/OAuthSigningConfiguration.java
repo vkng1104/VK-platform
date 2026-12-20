@@ -2,6 +2,7 @@ package com.vkplatform.iam.session.infrastructure.config;
 
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository;
 import com.vkplatform.iam.session.application.port.out.SigningKeyEventRepository;
 import com.vkplatform.iam.session.application.port.out.SigningKeyFactory;
@@ -47,11 +48,12 @@ public class OAuthSigningConfiguration {
             SigningKeyFactory factory,
             OAuthAuthorizationProperties authorization,
             SigningKeyProperties properties,
+            IamSecurityTelemetry telemetry,
             Clock clock
     ) {
         return new SigningKeyLifecycleService(
                 guard, keys, events, completedOperations, protector, factory,
-                authorization.accessTokenTtl().plus(properties.publicationSafetyOverlap()), clock
+                authorization.accessTokenTtl().plus(properties.publicationSafetyOverlap()), telemetry, clock
         );
     }
 

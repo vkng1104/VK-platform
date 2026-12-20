@@ -4,6 +4,7 @@ import com.vkplatform.iam.session.api.OAuthClientOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.command.RotateOAuthClientSecret;
 import com.vkplatform.iam.session.api.result.OAuthClientSecretRotation;
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.OAuthClientEventRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientOperationGuardRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientRepository;
@@ -34,6 +35,7 @@ public class OAuthClientCredentialService implements OAuthClientOperations {
     private final OperatorOperationRepository operations;
     private final UnaryOperator<String> encodeSecret;
     private final Clock clock;
+    private final IamSecurityTelemetry telemetry;
 
     public OAuthClientCredentialService(
             OAuthClientOperationGuardRepository guard,
@@ -41,6 +43,7 @@ public class OAuthClientCredentialService implements OAuthClientOperations {
             OAuthClientEventRepository events,
             OperatorOperationRepository operations,
             UnaryOperator<String> encodeSecret,
+            IamSecurityTelemetry telemetry,
             Clock clock
     ) {
         this.guard = Objects.requireNonNull(guard);
@@ -48,12 +51,14 @@ public class OAuthClientCredentialService implements OAuthClientOperations {
         this.events = Objects.requireNonNull(events);
         this.operations = Objects.requireNonNull(operations);
         this.encodeSecret = Objects.requireNonNull(encodeSecret);
+        this.telemetry = Objects.requireNonNull(telemetry);
         this.clock = Objects.requireNonNull(clock);
     }
 
     @Override
     @Transactional
     public OAuthClientSecretRotation rotateSecret(RotateOAuthClientSecret command) {
+        long startedAt = telemetry.start();
         validate(command);
         String clientId = command.clientId().strip();
         Instant expiresAt = toDatabasePrecision(command.expiresAt());
@@ -64,6 +69,11 @@ public class OAuthClientCredentialService implements OAuthClientOperations {
         ).orElse(null);
         if (previous != null) {
             validateRetry(previous, command.operator(), clientId, fingerprint);
+            telemetry.record(
+                    IamSecurityTelemetry.Operation.OAUTH_CLIENT_SECRET_ROTATION,
+                    IamSecurityTelemetry.Outcome.NOOP,
+                    startedAt
+            );
             return new OAuthClientSecretRotation(
                     clientId,
                     previous.completedAt(),
@@ -83,6 +93,11 @@ public class OAuthClientCredentialService implements OAuthClientOperations {
                 command.operator().operationId(), ROTATE, command.operator().actorId(), clientId,
                 null, null, now, fingerprint, expiresAt
         ));
+        telemetry.recordAfterCommit(
+                IamSecurityTelemetry.Operation.OAUTH_CLIENT_SECRET_ROTATION,
+                IamSecurityTelemetry.Outcome.SUCCESS,
+                startedAt
+        );
         return new OAuthClientSecretRotation(clientId, now, expiresAt);
     }
 
