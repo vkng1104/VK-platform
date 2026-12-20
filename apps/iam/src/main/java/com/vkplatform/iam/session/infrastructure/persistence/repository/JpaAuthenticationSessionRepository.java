@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.persistence.repository;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.session.application.port.out.AuthenticationSessionRepository;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 import com.vkplatform.iam.session.domain.SessionStatus;
@@ -43,7 +44,7 @@ public class JpaAuthenticationSessionRepository implements AuthenticationSession
 
     @Override
     @Transactional(readOnly = true)
-    public SessionPage findActiveByAccount(
+    public PageResult<AuthenticationSession> findActiveByAccount(
             UUID accountId,
             Instant now,
             int page,
@@ -58,7 +59,7 @@ public class JpaAuthenticationSessionRepository implements AuthenticationSession
                         Sort.Order.desc("id")
                 ))
         );
-        return new SessionPage(
+        return new PageResult<>(
                 result.getContent().stream().map(SessionEntity::toDomain).toList(),
                 result.getNumber(),
                 result.getSize(),

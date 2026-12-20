@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.application.port.out;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 
 import java.time.Instant;
@@ -14,7 +15,7 @@ public interface AuthenticationSessionRepository {
 
     Optional<AuthenticationSession> findOwned(UUID accountId, UUID sessionId);
 
-    SessionPage findActiveByAccount(
+    PageResult<AuthenticationSession> findActiveByAccount(
             UUID accountId,
             Instant now,
             int page,
@@ -42,15 +43,4 @@ public interface AuthenticationSessionRepository {
     /** Stores a compromise the caller applied. The session row is locked before it is written. */
     void recordCompromise(AuthenticationSession compromised);
 
-    record SessionPage(
-            List<AuthenticationSession> sessions,
-            int page,
-            int size,
-            long totalElements,
-            int totalPages
-    ) {
-        public SessionPage {
-            sessions = List.copyOf(sessions);
-        }
-    }
 }

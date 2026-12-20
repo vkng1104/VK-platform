@@ -1,5 +1,7 @@
 package com.vkplatform.iam.session.application.service;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
+import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.identity.api.PasswordlessIdentityOperations;
 import com.vkplatform.iam.identity.api.command.ConsumeSignInGrant;
 import com.vkplatform.iam.identity.api.result.AuthenticatedAccount;
@@ -7,7 +9,6 @@ import com.vkplatform.iam.identity.domain.IdentityFailure;
 import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
 import com.vkplatform.iam.session.api.command.RevokeAllAuthenticationSessions;
 import com.vkplatform.iam.session.api.command.RevokeAuthenticationSession;
-import com.vkplatform.iam.session.api.result.AuthenticationSessionPage;
 import com.vkplatform.iam.session.api.result.EstablishedAuthenticationSession;
 import com.vkplatform.iam.session.application.port.out.AuthenticationSessionRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthAuthorizationRepository;
@@ -110,14 +111,14 @@ class AuthenticationSessionServiceTest {
         AuthenticationSession older = session(UUID.randomUUID(), NOW.minusSeconds(120));
         when(sessions.findOwned(ACCOUNT_ID, currentId)).thenReturn(Optional.of(current));
         when(sessions.findActiveByAccount(ACCOUNT_ID, NOW, 1, 20))
-                .thenReturn(new AuthenticationSessionRepository.SessionPage(
+                .thenReturn(new PageResult<>(
                         List.of(older), 1, 20, 21, 2
                 ));
 
         assertThat(service.current(ACCOUNT_ID, currentId).id()).isEqualTo(currentId);
-        AuthenticationSessionPage page = service.sessions(ACCOUNT_ID, currentId, 1, 20);
+        PageResult<AuthenticationSessionSummary> page = service.sessions(ACCOUNT_ID, currentId, 1, 20);
 
-        assertThat(page.sessions()).extracting("id").containsExactly(older.id());
+        assertThat(page.items()).extracting("id").containsExactly(older.id());
         assertThat(page.page()).isEqualTo(1);
         assertThat(page.totalElements()).isEqualTo(21);
     }

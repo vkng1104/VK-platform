@@ -1,9 +1,9 @@
 package com.vkplatform.iam.session.api;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
 import com.vkplatform.iam.session.api.command.RevokeAllAuthenticationSessions;
 import com.vkplatform.iam.session.api.command.RevokeAuthenticationSession;
-import com.vkplatform.iam.session.api.result.AuthenticationSessionPage;
 import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.session.api.result.EstablishedAuthenticationSession;
 
@@ -14,7 +14,7 @@ public interface AuthenticationSessionOperations {
 
     AuthenticationSessionSummary current(UUID accountId, UUID sessionId);
 
-    AuthenticationSessionPage sessions(UUID accountId, UUID currentSessionId, int page, int size);
+    PageResult<AuthenticationSessionSummary> sessions(UUID accountId, UUID currentSessionId, int page, int size);
 
     void revoke(RevokeAuthenticationSession command);
 

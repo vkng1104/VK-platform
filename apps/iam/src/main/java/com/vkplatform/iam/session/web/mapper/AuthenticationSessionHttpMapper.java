@@ -1,13 +1,13 @@
 package com.vkplatform.iam.session.web.mapper;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
+import com.vkplatform.iam.platform.web.PageMetadata;
 import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
-import com.vkplatform.iam.session.api.result.AuthenticationSessionPage;
 import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 import com.vkplatform.iam.session.web.dto.ExchangeAuthenticationGrantRequest;
 import com.vkplatform.iam.session.web.dto.SessionEnvelope;
 import com.vkplatform.iam.session.web.dto.SessionResponse;
-import com.vkplatform.iam.session.web.dto.SessionPageMetadata;
 import com.vkplatform.iam.session.web.dto.SessionsEnvelope;
 import org.springframework.stereotype.Component;
 
@@ -38,17 +38,12 @@ public class AuthenticationSessionHttpMapper {
         return new SessionEnvelope(response(session));
     }
 
-    public SessionsEnvelope toResponse(AuthenticationSessionPage sessions) {
+    public SessionsEnvelope toResponse(PageResult<AuthenticationSessionSummary> sessions) {
         return new SessionsEnvelope(
-                sessions.sessions().stream()
+                sessions.items().stream()
                         .map(AuthenticationSessionHttpMapper::response)
                         .toList(),
-                new SessionPageMetadata(
-                        sessions.page(),
-                        sessions.size(),
-                        sessions.totalElements(),
-                        sessions.totalPages()
-                )
+                PageMetadata.of(sessions)
         );
     }
 

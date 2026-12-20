@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.application.service;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.identity.api.PasswordlessIdentityOperations;
 import com.vkplatform.iam.identity.application.port.out.GrantTokenCodec;
 import com.vkplatform.iam.identity.application.port.out.AccountRepository;
@@ -137,7 +138,7 @@ class AuthenticationSessionTransactionIntegrationTest {
                 }
 
                 @Override
-                public SessionPage findActiveByAccount(
+                public PageResult<AuthenticationSession> findActiveByAccount(
                         UUID accountId,
                         Instant now,
                         int page,

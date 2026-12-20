@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.persistence.repository;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.session.application.port.out.AuthenticationSessionRepository;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 import com.vkplatform.iam.session.domain.SessionRevokeReason;
@@ -246,18 +247,18 @@ class JpaAuthenticationSessionRepositoryIntegrationTest {
                 UUID.randomUUID(), otherAccountId, NOW.minusSeconds(5), NOW.plusSeconds(300)
         ));
 
-        AuthenticationSessionRepository.SessionPage first = repository.findActiveByAccount(
+        PageResult<AuthenticationSession> first = repository.findActiveByAccount(
                 ACCOUNT_ID, NOW, 0, 2
         );
-        AuthenticationSessionRepository.SessionPage second = repository.findActiveByAccount(
+        PageResult<AuthenticationSession> second = repository.findActiveByAccount(
                 ACCOUNT_ID, NOW, 1, 2
         );
 
-        assertThat(first.sessions()).extracting(AuthenticationSession::id)
+        assertThat(first.items()).extracting(AuthenticationSession::id)
                 .containsExactly(newest.id(), middle.id());
         assertThat(first.totalElements()).isEqualTo(3);
         assertThat(first.totalPages()).isEqualTo(2);
-        assertThat(second.sessions()).extracting(AuthenticationSession::id)
+        assertThat(second.items()).extracting(AuthenticationSession::id)
                 .containsExactly(oldest.id());
         assertThat(repository.findOwned(ACCOUNT_ID, newest.id())).contains(newest);
         assertThat(repository.findOwned(otherAccountId, newest.id())).isEmpty();

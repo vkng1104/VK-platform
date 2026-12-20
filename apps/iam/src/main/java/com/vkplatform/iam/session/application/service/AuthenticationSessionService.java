@@ -3,11 +3,11 @@ package com.vkplatform.iam.session.application.service;
 import com.vkplatform.iam.identity.api.PasswordlessIdentityOperations;
 import com.vkplatform.iam.identity.api.command.ConsumeSignInGrant;
 import com.vkplatform.iam.identity.api.result.AuthenticatedAccount;
+import com.vkplatform.iam.platform.pagination.PageResult;
 import com.vkplatform.iam.session.api.AuthenticationSessionOperations;
 import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
 import com.vkplatform.iam.session.api.command.RevokeAllAuthenticationSessions;
 import com.vkplatform.iam.session.api.command.RevokeAuthenticationSession;
-import com.vkplatform.iam.session.api.result.AuthenticationSessionPage;
 import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.session.api.result.EstablishedAuthenticationSession;
 import com.vkplatform.iam.session.application.port.out.AuthenticationSessionRepository;
@@ -84,7 +84,7 @@ public class AuthenticationSessionService implements AuthenticationSessionOperat
 
     @Override
     @Transactional(readOnly = true)
-    public AuthenticationSessionPage sessions(
+    public PageResult<AuthenticationSessionSummary> sessions(
             UUID accountId,
             UUID currentSessionId,
             int page,
@@ -94,19 +94,12 @@ public class AuthenticationSessionService implements AuthenticationSessionOperat
         if (page < 0 || size < 1 || size > 100) {
             throw SessionFailure.invalidRequest();
         }
-        AuthenticationSessionRepository.SessionPage result = sessions.findActiveByAccount(
+        return sessions.findActiveByAccount(
                 accountId,
                 clock.instant(),
                 page,
                 size
-        );
-        return new AuthenticationSessionPage(
-                result.sessions().stream().map(AuthenticationSessionService::summary).toList(),
-                result.page(),
-                result.size(),
-                result.totalElements(),
-                result.totalPages()
-        );
+        ).map(AuthenticationSessionService::summary);
     }
 
     @Override

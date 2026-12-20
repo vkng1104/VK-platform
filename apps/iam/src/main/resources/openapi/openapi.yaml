@@ -1040,6 +1040,13 @@ components:
           format: date-time
         revoke_reason:
           type: [string, "null"]
+          enum:
+            - user_request
+            - logout
+            - all_sessions_revoked
+            - account_state_changed
+            - refresh_token_reused
+            - null
     AuthenticationSessionResponse:
       type: object
       additionalProperties: false
@@ -1048,8 +1055,9 @@ components:
       properties:
         session:
           $ref: "#/components/schemas/AuthenticationSession"
-    AuthenticationSessionPage:
+    PageMetadata:
       type: object
+      description: Zero-based offset page bounds, shared by every paginated list response.
       additionalProperties: false
       required:
         - number
@@ -1063,7 +1071,6 @@ components:
         size:
           type: integer
           minimum: 1
-          maximum: 100
         total_elements:
           type: integer
           minimum: 0
@@ -1082,7 +1089,7 @@ components:
           items:
             $ref: "#/components/schemas/AuthenticationSession"
         page:
-          $ref: "#/components/schemas/AuthenticationSessionPage"
+          $ref: "#/components/schemas/PageMetadata"
     PublicError:
       type: object
       additionalProperties: false
