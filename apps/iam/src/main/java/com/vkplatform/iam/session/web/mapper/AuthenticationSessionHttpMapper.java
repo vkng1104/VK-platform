@@ -1,10 +1,14 @@
 package com.vkplatform.iam.session.web.mapper;
 
+import com.vkplatform.iam.platform.pagination.PageResult;
+import com.vkplatform.iam.platform.web.PageMetadata;
 import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
+import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 import com.vkplatform.iam.session.web.dto.ExchangeAuthenticationGrantRequest;
 import com.vkplatform.iam.session.web.dto.SessionEnvelope;
 import com.vkplatform.iam.session.web.dto.SessionResponse;
+import com.vkplatform.iam.session.web.dto.SessionsEnvelope;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -19,9 +23,41 @@ public class AuthenticationSessionHttpMapper {
     public SessionEnvelope toResponse(AuthenticationSession session) {
         return new SessionEnvelope(new SessionResponse(
                 session.id(),
+                session.clientId(),
                 session.status().wireValue(),
                 session.createdAt(),
-                session.expiresAt()
+                session.lastRefreshedAt(),
+                session.expiresAt(),
+                session.revokedAt(),
+                session.compromisedAt(),
+                session.revokeReason() == null ? null : session.revokeReason().wireValue()
         ));
+    }
+
+    public SessionEnvelope toResponse(AuthenticationSessionSummary session) {
+        return new SessionEnvelope(response(session));
+    }
+
+    public SessionsEnvelope toResponse(PageResult<AuthenticationSessionSummary> sessions) {
+        return new SessionsEnvelope(
+                sessions.items().stream()
+                        .map(AuthenticationSessionHttpMapper::response)
+                        .toList(),
+                PageMetadata.of(sessions)
+        );
+    }
+
+    private static SessionResponse response(AuthenticationSessionSummary session) {
+        return new SessionResponse(
+                session.id(),
+                session.clientId(),
+                session.status(),
+                session.createdAt(),
+                session.lastRefreshedAt(),
+                session.expiresAt(),
+                session.revokedAt(),
+                session.compromisedAt(),
+                session.revokeReason()
+        );
     }
 }

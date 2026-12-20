@@ -182,6 +182,14 @@ Use versioned routes under `/api/v1`. Success responses may use a named resource
 
 Messages are safe for clients. Logs retain the wrapped internal cause.
 
+### Pagination
+
+Choose pagination per list by how large it can grow and how it changes:
+
+- **Keyset by default for unbounded or append-only lists**, such as audit and security events, token history, and admin lists across all accounts. Order by a stable, unique key such as `(created_at DESC, id DESC)`, filter with `WHERE (created_at, id) < (:last_created_at, :last_id)`, back it with a matching index, and return an opaque `next_cursor` (`null` on the last page) instead of totals. Offsets slow down as they grow and skip or repeat rows while new ones arrive.
+- **Offset pages for small, bounded lists**, such as one account's active sessions, where page numbers and totals help the client and the list stays a few dozen rows. Use zero-based `page` and `size` query parameters with a documented maximum `size`.
+- An offset list carries its items in a named envelope key next to a shared `page` block: `{ "sessions": [...], "page": { "number", "size", "total_elements", "total_pages" } }`. In the IAM service, ports, services and module APIs return `platform.pagination.PageResult<T>`, and web mappers build the `page` block with `platform.web.PageMetadata.of(...)`. Spring Data's `Page` stays inside the persistence adapter.
+
 ## 5. Testing Ownership
 
 - **Generation checks** prove persistence generation is deterministic and committed generated artifacts are current.
