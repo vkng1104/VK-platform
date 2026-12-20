@@ -9,6 +9,7 @@ import com.vkplatform.iam.session.web.dto.ExchangeAuthenticationGrantRequest;
 import com.vkplatform.iam.session.web.dto.SessionEnvelope;
 import com.vkplatform.iam.session.web.dto.SessionsEnvelope;
 import com.vkplatform.iam.session.web.BrowserSessionCookie;
+import com.vkplatform.iam.session.web.CurrentSession;
 import com.vkplatform.iam.session.web.mapper.AuthenticationSessionHttpMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -18,7 +19,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -89,8 +89,7 @@ public class AuthenticationSessionController {
     }
 
     @GetMapping("/session")
-    ResponseEntity<SessionEnvelope> current(JwtAuthenticationToken authentication) {
-        AuthenticationSessionHttpMapper.PrincipalIds principal = mapper.principal(authentication);
+    ResponseEntity<SessionEnvelope> current(CurrentSession principal) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(mapper.toResponse(operations.current(
@@ -103,9 +102,8 @@ public class AuthenticationSessionController {
     ResponseEntity<SessionsEnvelope> sessions(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            JwtAuthenticationToken authentication
+            CurrentSession principal
     ) {
-        AuthenticationSessionHttpMapper.PrincipalIds principal = mapper.principal(authentication);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(mapper.toResponse(operations.sessions(
@@ -119,11 +117,10 @@ public class AuthenticationSessionController {
     @DeleteMapping("/sessions/{session_id}")
     ResponseEntity<Void> revoke(
             @PathVariable("session_id") UUID sessionId,
-            JwtAuthenticationToken authentication,
+            CurrentSession principal,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        AuthenticationSessionHttpMapper.PrincipalIds principal = mapper.principal(authentication);
         operations.revoke(new RevokeAuthenticationSession(
                 principal.accountId(),
                 principal.sessionId(),
@@ -138,11 +135,10 @@ public class AuthenticationSessionController {
 
     @DeleteMapping("/sessions")
     ResponseEntity<Void> revokeAll(
-            JwtAuthenticationToken authentication,
+            CurrentSession principal,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        AuthenticationSessionHttpMapper.PrincipalIds principal = mapper.principal(authentication);
         operations.revokeAll(new RevokeAllAuthenticationSessions(
                 principal.accountId(),
                 principal.sessionId(),
@@ -154,11 +150,10 @@ public class AuthenticationSessionController {
 
     @PostMapping("/logout")
     ResponseEntity<Void> logout(
-            JwtAuthenticationToken authentication,
+            CurrentSession principal,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        AuthenticationSessionHttpMapper.PrincipalIds principal = mapper.principal(authentication);
         operations.logout(new RevokeAuthenticationSession(
                 principal.accountId(),
                 principal.sessionId(),

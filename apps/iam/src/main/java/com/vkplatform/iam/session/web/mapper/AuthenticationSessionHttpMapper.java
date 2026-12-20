@@ -4,16 +4,12 @@ import com.vkplatform.iam.session.api.command.ExchangeAuthenticationGrant;
 import com.vkplatform.iam.session.api.result.AuthenticationSessionPage;
 import com.vkplatform.iam.session.api.result.AuthenticationSessionSummary;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
-import com.vkplatform.iam.session.domain.SessionFailure;
 import com.vkplatform.iam.session.web.dto.ExchangeAuthenticationGrantRequest;
 import com.vkplatform.iam.session.web.dto.SessionEnvelope;
 import com.vkplatform.iam.session.web.dto.SessionResponse;
 import com.vkplatform.iam.session.web.dto.SessionPageMetadata;
 import com.vkplatform.iam.session.web.dto.SessionsEnvelope;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
-
-import java.util.UUID;
 
 @Component
 public class AuthenticationSessionHttpMapper {
@@ -56,17 +52,6 @@ public class AuthenticationSessionHttpMapper {
         );
     }
 
-    public PrincipalIds principal(JwtAuthenticationToken authentication) {
-        try {
-            return new PrincipalIds(
-                    UUID.fromString(authentication.getToken().getSubject()),
-                    UUID.fromString(authentication.getToken().getClaimAsString("sid"))
-            );
-        } catch (RuntimeException exception) {
-            throw SessionFailure.sessionUnavailable();
-        }
-    }
-
     private static SessionResponse response(AuthenticationSessionSummary session) {
         return new SessionResponse(
                 session.id(),
@@ -79,8 +64,5 @@ public class AuthenticationSessionHttpMapper {
                 session.compromisedAt(),
                 session.revokeReason()
         );
-    }
-
-    public record PrincipalIds(UUID accountId, UUID sessionId) {
     }
 }

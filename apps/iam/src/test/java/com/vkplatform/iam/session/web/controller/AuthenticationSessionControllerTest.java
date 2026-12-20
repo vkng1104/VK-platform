@@ -15,6 +15,7 @@ import com.vkplatform.iam.session.api.result.EstablishedAuthenticationSession;
 import com.vkplatform.iam.session.domain.AuthenticationSession;
 import com.vkplatform.iam.session.web.mapper.AuthenticationSessionHttpMapper;
 import com.vkplatform.iam.session.web.BrowserSessionCookie;
+import com.vkplatform.iam.session.web.CurrentSessionArgumentResolver;
 import com.vkplatform.iam.session.web.error.SessionExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,7 @@ class AuthenticationSessionControllerTest {
                         new ChangeSessionIdAuthenticationStrategy(),
                         browserCookie
                 ))
+                .setCustomArgumentResolvers(new CurrentSessionArgumentResolver())
                 .setControllerAdvice(
                         new IdentityExceptionHandler(),
                         new SessionExceptionHandler(),
