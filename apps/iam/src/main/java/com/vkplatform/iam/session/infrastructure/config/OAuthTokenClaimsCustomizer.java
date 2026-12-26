@@ -1,6 +1,5 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.nimbusds.jose.jwk.RSAKey;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService.AccessTokenWindow;
 import org.springframework.security.core.Authentication;
@@ -15,16 +14,13 @@ import java.util.UUID;
 final class OAuthTokenClaimsCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
     private final OAuthTokenLifecycleService tokenLifecycle;
     private final OAuthAuthorizationProperties properties;
-    private final RSAKey signingKey;
 
     OAuthTokenClaimsCustomizer(
             OAuthTokenLifecycleService tokenLifecycle,
-            OAuthAuthorizationProperties properties,
-            RSAKey signingKey
+            OAuthAuthorizationProperties properties
     ) {
         this.tokenLifecycle = tokenLifecycle;
         this.properties = properties;
-        this.signingKey = signingKey;
     }
 
     @Override
@@ -43,7 +39,6 @@ final class OAuthTokenClaimsCustomizer implements OAuth2TokenCustomizer<JwtEncod
                 context.getRegisteredClient().getClientId()
         );
 
-        context.getJwsHeader().keyId(signingKey.getKeyID());
         context.getClaims()
                 .subject(accountId.toString())
                 .audience(List.of(properties.audience()))

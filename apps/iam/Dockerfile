@@ -2,7 +2,7 @@ FROM eclipse-temurin:25-jdk-alpine AS gradle-base
 
 WORKDIR /app
 COPY gradle gradle
-COPY gradlew build.gradle.kts settings.gradle.kts ./
+COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties ./
 RUN ./gradlew --no-daemon help
 
 FROM gradle-base AS development

@@ -1,6 +1,5 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.nimbusds.jose.jwk.RSAKey;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -127,10 +126,9 @@ public class OAuthAuthorizationServerConfiguration {
     @Bean
     OAuth2TokenCustomizer<JwtEncodingContext> oauthTokenClaimsCustomizer(
             OAuthTokenLifecycleService tokenLifecycle,
-            OAuthAuthorizationProperties properties,
-            RSAKey signingKey
+            OAuthAuthorizationProperties properties
     ) {
-        return new OAuthTokenClaimsCustomizer(tokenLifecycle, properties, signingKey);
+        return new OAuthTokenClaimsCustomizer(tokenLifecycle, properties);
     }
 
 }

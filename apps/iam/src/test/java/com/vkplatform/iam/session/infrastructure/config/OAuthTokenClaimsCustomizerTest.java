@@ -1,6 +1,5 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.nimbusds.jose.jwk.RSAKey;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService.AccessTokenWindow;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,8 +40,6 @@ class OAuthTokenClaimsCustomizerTest {
     @BeforeEach
     void setUp() {
         tokenLifecycle = mock(OAuthTokenLifecycleService.class);
-        RSAKey signingKey = mock(RSAKey.class);
-        when(signingKey.getKeyID()).thenReturn("oauth-signing-2026");
         customizer = new OAuthTokenClaimsCustomizer(
                 tokenLifecycle,
                 new OAuthAuthorizationProperties(
@@ -53,8 +50,7 @@ class OAuthTokenClaimsCustomizerTest {
                         Duration.ofMinutes(5),
                         Duration.ofMinutes(5),
                         Duration.ofDays(30)
-                ),
-                signingKey
+                )
         );
     }
 
@@ -67,7 +63,6 @@ class OAuthTokenClaimsCustomizerTest {
         customizer.customize(context);
         JwtClaimsSet claims = context.getClaims().build();
 
-        assertThat(context.getJwsHeader().build().getKeyId()).isEqualTo("oauth-signing-2026");
         assertThat(claims.getSubject()).isEqualTo(ACCOUNT_ID.toString());
         assertThat(claims.getAudience()).containsExactly("vk-platform-api");
         assertThat(claims.getClaimAsString("client_id")).isEqualTo("vk-platform-bff");
