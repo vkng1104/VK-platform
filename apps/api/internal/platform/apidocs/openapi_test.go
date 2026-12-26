@@ -27,6 +27,7 @@ func TestOpenAPIContractHasExpectedOperations(t *testing.T) {
 		"GET /healthz":                "getHealth",
 		"GET /api/v1/projects":        "listProjects",
 		"GET /api/v1/projects/{slug}": "getProjectBySlug",
+		"GET /api/v1/me":              "getCurrentAccount",
 		"POST /api/v1/ai/retrievals":  "retrievePublishedContent",
 	}
 
@@ -81,8 +82,16 @@ func TestOpenAPIContractPreservesPublicSchemaRules(t *testing.T) {
 	if document.Components == nil {
 		t.Fatal("components are missing")
 	}
-	if len(document.Components.SecuritySchemes) != 0 {
-		t.Errorf("security schemes = %#v, want none", document.Components.SecuritySchemes)
+	if len(document.Security) != 0 {
+		t.Errorf("default security = %#v, want none because routes are public by default", document.Security)
+	}
+	for path, pathItem := range document.Paths.Map() {
+		for method, operation := range pathItem.Operations() {
+			protected := operation.Security != nil && len(*operation.Security) > 0
+			if wantProtected := path == "/api/v1/me"; protected != wantProtected {
+				t.Errorf("%s %s protected = %t, want %t", method, path, protected, wantProtected)
+			}
+		}
 	}
 
 	publicError := componentSchema(t, document, "PublicError")
