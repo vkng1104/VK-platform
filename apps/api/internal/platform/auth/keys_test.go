@@ -148,23 +148,63 @@ func TestKeyCacheKeepsOldKeysForOneHourWhileIAMIsDown(t *testing.T) {
 	requireKeyError(t, cache, "key-1", ErrKeysUnavailable)
 
 	iam.publish(t, "key-1")
-	clock.advance(keyReloadInterval)
+	clock.advance(12 * time.Second)
 	requireKey(t, cache, "key-1", iam.key("key-1"))
 }
 
-func TestKeyCacheWaitsBetweenFailedLoads(t *testing.T) {
+func TestKeyCacheBacksOffFailedLoadsWithBoundedJitter(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		draw    func(time.Duration) time.Duration
+		seconds []time.Duration
+	}{
+		{"minimum", func(time.Duration) time.Duration { return 0 }, []time.Duration{10, 16, 32, 48, 48}},
+		{"maximum", func(n time.Duration) time.Duration { return n - 1 }, []time.Duration{12, 24, 48, 60, 60}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			iam := newFakeIAM(t, "key-1")
+			iam.fail(http.StatusInternalServerError)
+			cache, clock := newTestKeyCache(t, iam.url())
+			cache.randomDuration = test.draw
+
+			requireKeyError(t, cache, "key-1", ErrKeysUnavailable)
+			for i, seconds := range test.seconds {
+				clock.advance(seconds*time.Second - time.Nanosecond)
+				requireKeyError(t, cache, "other", ErrKeysUnavailable)
+				iam.requireFetches(t, i+1)
+
+				clock.advance(time.Nanosecond)
+				requireKeyError(t, cache, "key-1", ErrKeysUnavailable)
+				iam.requireFetches(t, i+2)
+			}
+		})
+	}
+}
+
+func TestKeyCacheResetsBackoffEvenWhenReloadDoesNotFindRequestedKey(t *testing.T) {
 	t.Parallel()
 	iam := newFakeIAM(t, "key-1")
-	iam.fail(http.StatusInternalServerError)
 	cache, clock := newTestKeyCache(t, iam.url())
+	cache.randomDuration = func(n time.Duration) time.Duration { return n - 1 }
+	iam.fail(http.StatusServiceUnavailable)
+	requireKeyError(t, cache, "missing", ErrKeysUnavailable)
+	clock.advance(12 * time.Second)
+	requireKeyError(t, cache, "missing", ErrKeysUnavailable)
 
-	requireKeyError(t, cache, "key-1", ErrKeysUnavailable)
-	requireKeyError(t, cache, "key-1", ErrKeysUnavailable)
-	iam.requireFetches(t, 1)
-
+	clock.advance(24 * time.Second)
 	iam.publish(t, "key-1")
-	clock.advance(keyReloadInterval)
+	requireKeyError(t, cache, "missing", errUnknownKey)
 	requireKey(t, cache, "key-1", iam.key("key-1"))
+
+	iam.fail(http.StatusServiceUnavailable)
+	clock.advance(keyReloadInterval)
+	requireKeyError(t, cache, "key-2", ErrKeysUnavailable)
+	iam.requireFetches(t, 4)
+	iam.publish(t, "key-2")
+	clock.advance(12 * time.Second)
+	requireKey(t, cache, "key-2", iam.key("key-2"))
 }
 
 func TestKeyCacheSharesOneFetchBetweenConcurrentRequests(t *testing.T) {
