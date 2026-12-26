@@ -29,7 +29,7 @@ func TestVerifierReturnsTheTokenUser(t *testing.T) {
 		t.Fatalf("Verify() error = %v", err)
 	}
 	if user.AccountID.String() != testAccountID || user.SessionID.String() != testSessionID ||
-		!reflect.DeepEqual(user.AuthenticationMethods, []string{"email_otp"}) {
+		!reflect.DeepEqual(user.AuthenticationMethods, []AuthenticationMethod{AuthenticationMethodEmailOTP}) {
 		t.Fatalf("user = %#v", user)
 	}
 }
@@ -46,15 +46,17 @@ func TestVerifierChecksEveryClaim(t *testing.T) {
 		wantValid bool
 	}{
 		{name: "one of several audiences", changes: jwt.MapClaims{"aud": []string{"other", testAudience}}, wantValid: true},
+		{name: "an unknown authentication method", changes: jwt.MapClaims{"amr": []string{"passkey"}}, wantValid: true},
 		{name: "just expired, inside clock allowance", changes: jwt.MapClaims{"exp": at(-29 * time.Second)}, wantValid: true},
 		{name: "issued slightly ahead, inside clock allowance", changes: jwt.MapClaims{"iat": at(29 * time.Second), "nbf": at(29 * time.Second)}, wantValid: true},
-		{name: "longest lifetime", changes: jwt.MapClaims{"iat": at(0), "exp": at(maximumTokenLifetime)}, wantValid: true},
+		{name: "new token with a long lifetime", changes: jwt.MapClaims{"iat": at(0), "exp": at(30 * time.Minute)}, wantValid: true},
+		{name: "oldest accepted age", changes: jwt.MapClaims{"iat": at(-maximumTokenAge - clockAllowance), "exp": at(15 * time.Minute)}, wantValid: true},
 		{name: "expired", changes: jwt.MapClaims{"exp": at(-31 * time.Second)}},
 		{name: "no expiry", changes: jwt.MapClaims{"exp": nil}},
 		{name: "issued in the future", changes: jwt.MapClaims{"iat": at(31 * time.Second)}},
 		{name: "no issue time", changes: jwt.MapClaims{"iat": nil}},
 		{name: "not valid yet", changes: jwt.MapClaims{"nbf": at(31 * time.Second)}},
-		{name: "lifetime too long", changes: jwt.MapClaims{"iat": at(0), "exp": at(maximumTokenLifetime + time.Second)}},
+		{name: "unexpired but too old", changes: jwt.MapClaims{"iat": at(-maximumTokenAge - clockAllowance - time.Second), "exp": at(15 * time.Minute)}},
 		{name: "another issuer", changes: jwt.MapClaims{"iss": "https://other.example.test"}},
 		{name: "no issuer", changes: jwt.MapClaims{"iss": nil}},
 		{name: "service token audience", changes: jwt.MapClaims{"aud": "vk-platform-services"}},

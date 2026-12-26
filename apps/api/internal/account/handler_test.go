@@ -17,10 +17,10 @@ func TestCurrentAccountReturnsTheTokenUser(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name        string
-		methods     []string
+		methods     []auth.AuthenticationMethod
 		wantMethods string
 	}{
-		{name: "with methods", methods: []string{"email_otp"}, wantMethods: `["email_otp"]`},
+		{name: "with methods", methods: []auth.AuthenticationMethod{auth.AuthenticationMethodEmailOTP}, wantMethods: `["email_otp"]`},
 		{name: "without methods", methods: nil, wantMethods: `[]`},
 	}
 	for _, test := range tests {

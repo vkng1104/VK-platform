@@ -26,13 +26,71 @@ func TestKeyCacheReusesKeysUntilTheyAreFiveMinutesOld(t *testing.T) {
 	cache, clock := newTestKeyCache(t, iam.url())
 
 	requireKey(t, cache, "key-1", iam.key("key-1"))
-	clock.advance(keyReloadAge - time.Second)
+	clock.advance(maximumKeyLifetime - time.Second)
 	requireKey(t, cache, "key-1", iam.key("key-1"))
 	iam.requireFetches(t, 1)
 
 	clock.advance(time.Second)
 	requireKey(t, cache, "key-1", iam.key("key-1"))
 	iam.requireFetches(t, 2)
+}
+
+func TestKeyCacheStopsTrustingARemovedKeyAfterIAMsShorterLifetime(t *testing.T) {
+	t.Parallel()
+	iam := newFakeIAM(t, "key-1")
+	iam.cacheControl = "max-age=60, public, must-revalidate"
+	cache, clock := newTestKeyCache(t, iam.url())
+	requireKey(t, cache, "key-1", iam.key("key-1"))
+
+	iam.publish(t, "key-2")
+	clock.advance(59 * time.Second)
+	requireKey(t, cache, "key-1", iam.key("key-1"))
+	clock.advance(time.Second)
+	requireKeyError(t, cache, "key-1", errUnknownKey)
+}
+
+func TestKeyCacheWaitsBetweenReloadsWhenTheLifetimeIsZero(t *testing.T) {
+	t.Parallel()
+	iam := newFakeIAM(t, "key-1")
+	iam.cacheControl = "max-age=0"
+	cache, clock := newTestKeyCache(t, iam.url())
+
+	requireKey(t, cache, "key-1", iam.key("key-1"))
+	clock.advance(keyReloadInterval - time.Second)
+	requireKey(t, cache, "key-1", iam.key("key-1"))
+	iam.requireFetches(t, 1)
+
+	clock.advance(time.Second)
+	requireKey(t, cache, "key-1", iam.key("key-1"))
+	iam.requireFetches(t, 2)
+}
+
+func TestKeyLifetimeFollowsCacheControlUpToTheMaximum(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		values []string
+		want   time.Duration
+	}{
+		"no header":            {want: maximumKeyLifetime},
+		"no max-age":           {values: []string{"public"}, want: maximumKeyLifetime},
+		"shorter":              {values: []string{"max-age=60, public, must-revalidate"}, want: time.Minute},
+		"another order, case":  {values: []string{"public, Max-Age=60"}, want: time.Minute},
+		"in a second header":   {values: []string{"public", "max-age=60"}, want: time.Minute},
+		"zero":                 {values: []string{"max-age=0"}, want: 0},
+		"above the maximum":    {values: []string{"max-age=3600"}, want: maximumKeyLifetime},
+		"too large to parse":   {values: []string{"max-age=99999999999999999999"}, want: maximumKeyLifetime},
+		"not a number":         {values: []string{"max-age=soon"}, want: maximumKeyLifetime},
+		"negative":             {values: []string{"max-age=-1"}, want: maximumKeyLifetime},
+		"shared cache max-age": {values: []string{"s-maxage=60"}, want: maximumKeyLifetime},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := keyLifetime(http.Header{"Cache-Control": test.values}); got != test.want {
+				t.Fatalf("keyLifetime() = %s, want %s", got, test.want)
+			}
+		})
+	}
 }
 
 func TestKeyCacheLoadsANewlyRotatedKeyImmediately(t *testing.T) {
@@ -55,7 +113,7 @@ func TestKeyCacheStopsTrustingARemovedKeyAfterReload(t *testing.T) {
 	requireKey(t, cache, "key-1", iam.key("key-1"))
 
 	iam.publish(t, "key-2")
-	clock.advance(keyReloadAge)
+	clock.advance(maximumKeyLifetime)
 
 	requireKeyError(t, cache, "key-1", errUnknownKey)
 }
@@ -214,12 +272,13 @@ func TestParseKeySetRejectsMalformedJSON(t *testing.T) {
 
 // fakeIAM serves a key set and counts how often it is fetched.
 type fakeIAM struct {
-	server  *httptest.Server
-	mutex   sync.Mutex
-	pairs   map[string]*rsa.PrivateKey
-	payload []byte
-	status  int
-	fetches int
+	server       *httptest.Server
+	mutex        sync.Mutex
+	pairs        map[string]*rsa.PrivateKey
+	payload      []byte
+	status       int
+	cacheControl string
+	fetches      int
 }
 
 func newFakeIAM(t *testing.T, keyIDs ...string) *fakeIAM {
@@ -235,6 +294,9 @@ func (iam *fakeIAM) ServeHTTP(writer http.ResponseWriter, _ *http.Request) {
 	iam.mutex.Lock()
 	defer iam.mutex.Unlock()
 	iam.fetches++
+	if iam.cacheControl != "" {
+		writer.Header().Set("Cache-Control", iam.cacheControl)
+	}
 	writer.WriteHeader(iam.status)
 	_, _ = writer.Write(iam.payload)
 }
