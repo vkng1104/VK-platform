@@ -228,7 +228,7 @@ request with an IAM access token
 ```
 
 - Wrap each protected route with `RequireUser` where its handler registers it. Routes are public unless wrapped.
-- The API never calls IAM to check a request. It reloads the public keys after 5 minutes, or when a token names an unknown key.
+- The API never calls IAM to check a request. It reloads the public keys after the cache lifetime IAM advertises (at most 5 minutes), or when a token names an unknown key.
 - When IAM is unreachable, cached keys are trusted for up to 1 hour. After that, protected routes answer 503 and public routes keep working.
 - A verified token proves who the caller is, not what they may do. Permission checks are a separate future feature.
 

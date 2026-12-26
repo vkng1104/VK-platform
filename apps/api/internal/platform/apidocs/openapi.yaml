@@ -349,6 +349,7 @@ components:
           format: uuid
         authentication_methods:
           type: array
+          description: How the user signed in. `email_otp` is the only method today; more may be added.
           items:
             type: string
           example:

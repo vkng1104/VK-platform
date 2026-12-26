@@ -12,18 +12,26 @@ import (
 )
 
 const (
-	clockAllowance       = 30 * time.Second
-	maximumTokenLifetime = 15 * time.Minute
-	maximumTokenBytes    = 8 << 10
+	clockAllowance = 30 * time.Second
+	// maximumTokenAge ends trust in a token this long after it was issued, even if it expires
+	// later, because an issued token cannot be revoked here.
+	maximumTokenAge   = 15 * time.Minute
+	maximumTokenBytes = 8 << 10
 )
 
 var ErrInvalidToken = errors.New("access token is invalid")
+
+// AuthenticationMethod is how the user proved who they are, from the token's amr claim.
+// A method this API does not know yet is kept, so IAM can add one without breaking sign-in.
+type AuthenticationMethod string
+
+const AuthenticationMethodEmailOTP AuthenticationMethod = "email_otp"
 
 // User is the signed-in caller, as stated by a verified IAM access token.
 type User struct {
 	AccountID             uuid.UUID
 	SessionID             uuid.UUID
-	AuthenticationMethods []string
+	AuthenticationMethods []AuthenticationMethod
 }
 
 // PublicKeys finds the key that signed a token. It returns ErrKeysUnavailable when it cannot
@@ -41,6 +49,7 @@ type VerifierSettings struct {
 type Verifier struct {
 	keys   PublicKeys
 	parser *jwt.Parser
+	now    func() time.Time
 }
 
 func NewVerifier(keys PublicKeys, settings VerifierSettings) (*Verifier, error) {
@@ -57,6 +66,7 @@ func newVerifier(keys PublicKeys, settings VerifierSettings, now func() time.Tim
 
 	return &Verifier{
 		keys: keys,
+		now:  now,
 		parser: jwt.NewParser(
 			jwt.WithValidMethods([]string{signingAlgorithm}),
 			jwt.WithIssuer(settings.Issuer),
@@ -72,8 +82,8 @@ func newVerifier(keys PublicKeys, settings VerifierSettings, now func() time.Tim
 
 type accessTokenClaims struct {
 	jwt.RegisteredClaims
-	SessionID             string   `json:"sid"`
-	AuthenticationMethods []string `json:"amr"`
+	SessionID             string                 `json:"sid"`
+	AuthenticationMethods []AuthenticationMethod `json:"amr"`
 }
 
 // Verify returns the token's user. The error is ErrInvalidToken, or ErrKeysUnavailable when
@@ -98,15 +108,15 @@ func (verifier *Verifier) Verify(ctx context.Context, token string) (User, error
 		return User{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 
-	return claims.user()
+	return claims.user(verifier.now())
 }
 
-func (claims accessTokenClaims) user() (User, error) {
+func (claims accessTokenClaims) user(now time.Time) (User, error) {
 	if claims.IssuedAt == nil {
 		return User{}, fmt.Errorf("%w: issue time is missing", ErrInvalidToken)
 	}
-	if claims.ExpiresAt.Sub(claims.IssuedAt.Time) > maximumTokenLifetime {
-		return User{}, fmt.Errorf("%w: lifetime is too long", ErrInvalidToken)
+	if now.Sub(claims.IssuedAt.Time) > maximumTokenAge+clockAllowance {
+		return User{}, fmt.Errorf("%w: token is too old", ErrInvalidToken)
 	}
 
 	accountID, err := uuid.Parse(claims.Subject)

@@ -33,12 +33,14 @@ var (
 	ErrInvalidAIMaxConcurrent  = errors.New("AI_MAX_CONCURRENT_REQUESTS must be a positive integer")
 )
 
-// AuthSettings describes the IAM access tokens this API accepts. The key set URL is separate
-// from the issuer because the API may reach IAM at an internal address.
+// AuthSettings describes the IAM access tokens this API accepts.
 type AuthSettings struct {
+	// Issuer is only compared with the token's iss claim. The API never calls it.
 	Issuer   string
 	Audience string
-	JWKSURL  string
+	// JWKSURL is where the API downloads IAM's public keys. In production, set it to IAM's
+	// internal network address, not the public issuer address.
+	JWKSURL string
 }
 
 type AISettings struct {

@@ -11,17 +11,22 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	// keyReloadAge matches how long IAM lets clients cache its key set. A key IAM removed as
-	// compromised stops being trusted here after at most this long while IAM is reachable.
-	keyReloadAge = 5 * time.Minute
-	// keyMaximumAge bounds how long old keys are trusted when IAM cannot be reached.
+	// maximumKeyLifetime caps the cache lifetime IAM advertises, and applies when IAM sends
+	// none. A key IAM removed as compromised stops being trusted here within that lifetime
+	// while IAM is reachable.
+	maximumKeyLifetime = 5 * time.Minute
+	// keyMaximumAge bounds how long old keys are trusted when IAM cannot be reached. IAM asks
+	// for must-revalidate; we go past it on purpose, so an IAM outage does not sign users out.
 	keyMaximumAge = time.Hour
-	// keyReloadInterval stops tokens with made-up key IDs from flooding IAM with requests.
+	// keyReloadInterval stops made-up key IDs, or a very short advertised lifetime, from
+	// flooding IAM with requests.
 	keyReloadInterval = 10 * time.Second
 	keyFetchTimeout   = 2 * time.Second
 
@@ -48,6 +53,7 @@ type KeyCache struct {
 	mutex       sync.Mutex
 	keys        map[string]*rsa.PublicKey
 	loadedAt    time.Time
+	lifetime    time.Duration
 	attemptedAt time.Time
 }
 
@@ -79,7 +85,7 @@ func (cache *KeyCache) Key(ctx context.Context, id string) (*rsa.PublicKey, erro
 	defer cache.mutex.Unlock()
 
 	now := cache.now()
-	if key, found := cache.keys[id]; found && now.Sub(cache.loadedAt) < keyReloadAge {
+	if key, found := cache.keys[id]; found && now.Sub(cache.loadedAt) < cache.lifetime {
 		return key, nil
 	}
 
@@ -104,7 +110,7 @@ func (cache *KeyCache) Key(ctx context.Context, id string) (*rsa.PublicKey, erro
 func (cache *KeyCache) reload(ctx context.Context, now time.Time) bool {
 	cache.attemptedAt = now
 
-	keys, err := cache.fetch(ctx)
+	keys, lifetime, err := cache.fetch(ctx)
 	if err != nil {
 		cache.logger.WarnContext(ctx, "load IAM signing keys failed", "error", err)
 		return false
@@ -112,36 +118,59 @@ func (cache *KeyCache) reload(ctx context.Context, now time.Time) bool {
 
 	cache.keys = keys
 	cache.loadedAt = now
+	cache.lifetime = lifetime
 	return true
 }
 
-func (cache *KeyCache) fetch(ctx context.Context) (map[string]*rsa.PublicKey, error) {
+func (cache *KeyCache) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error) {
 	// Other requests wait for this result, so one caller disconnecting must not cancel it.
 	request, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, cache.url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create key set request: %w", err)
+		return nil, 0, fmt.Errorf("create key set request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 
 	response, err := cache.client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("request key set: %w", err)
+		return nil, 0, fmt.Errorf("request key set: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("request key set: unexpected status %d", response.StatusCode)
+		return nil, 0, fmt.Errorf("request key set: unexpected status %d", response.StatusCode)
 	}
 
 	payload, err := io.ReadAll(io.LimitReader(response.Body, maximumKeySetBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read key set: %w", err)
+		return nil, 0, fmt.Errorf("read key set: %w", err)
 	}
 	if len(payload) > maximumKeySetBytes {
-		return nil, errors.New("read key set: response is too large")
+		return nil, 0, errors.New("read key set: response is too large")
 	}
 
-	return parseKeySet(payload)
+	keys, err := parseKeySet(payload)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return keys, keyLifetime(response.Header), nil
+}
+
+// keyLifetime reads max-age from Cache-Control, up to maximumKeyLifetime.
+func keyLifetime(header http.Header) time.Duration {
+	for directive := range strings.SplitSeq(strings.Join(header.Values("Cache-Control"), ","), ",") {
+		name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
+		if !strings.EqualFold(name, "max-age") {
+			continue
+		}
+		seconds, err := strconv.ParseUint(value, 10, 31)
+		if err != nil {
+			return maximumKeyLifetime
+		}
+		return min(time.Duration(seconds)*time.Second, maximumKeyLifetime)
+	}
+
+	return maximumKeyLifetime
 }
 
 type jsonWebKey struct {
