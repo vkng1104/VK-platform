@@ -53,7 +53,7 @@ docker rm -f iam-operator
 | `reencrypt` | `IAM_SIGNING_KEY_OPERATOR_BATCH_SIZE` (optional, 1–1000, default 100) |
 | `retire-expired` | None. A scheduled job already does this every 5 minutes |
 
-**Operation IDs.** Use a new ID for each new action. Reuse an ID only to retry the same action: it returns the first result and changes nothing. A replay shows the original result even if the key has since changed. Use the state query below for current status. An explicit `retire-expired` that returns zero also consumes its ID. Empty scheduler polls leave no ledger entry. Using it for a different action fails with `operator operation ID is already in use`.
+**Operation IDs.** Use a new ID for each new action. Reuse an ID only to retry the same action: it returns the first result and changes nothing. Using it for a different action fails with `operator operation ID is already in use`. A replay shows the original result even if the key has since changed. Use the state query below for current status. An explicit `retire-expired` that returns zero also consumes its ID. Empty scheduler polls leave no ledger entry.
 
 ## Check the state
 

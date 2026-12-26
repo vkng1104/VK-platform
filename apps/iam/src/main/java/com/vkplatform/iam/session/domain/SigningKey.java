@@ -39,7 +39,7 @@ public final class SigningKey {
             String protectionKeyVersion,
             Instant now
     ) {
-        this.id = requireText(id, "signing-key ID", 128);
+        this.id = requireValidId(id);
         this.algorithm = "RS256";
         this.publicKeyX509 = copy(publicKeyX509, "public key");
         this.encryptedPrivateKey = copy(encryptedPrivateKey, "encrypted private key");
@@ -51,6 +51,13 @@ public final class SigningKey {
         );
         this.status = SigningKeyStatus.ACTIVE;
         this.activatedAt = Objects.requireNonNull(now);
+    }
+
+    public static String requireValidId(String value) {
+        if (value == null || !value.matches("[A-Za-z0-9._-]{1,128}")) {
+            throw new IllegalArgumentException("signing-key ID is invalid");
+        }
+        return value;
     }
 
     public String id() {

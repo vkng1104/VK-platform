@@ -29,7 +29,7 @@ public interface SigningKeyRepository {
 
     List<SigningKey> lockExpired(SigningKeyStatus status, Instant deadline);
 
-    List<SigningKey> lockOtherVersions(String version, int limit);
+    List<SigningKey> lockNotProtectedBy(String version, int limit);
 
     void insert(SigningKey key);
 

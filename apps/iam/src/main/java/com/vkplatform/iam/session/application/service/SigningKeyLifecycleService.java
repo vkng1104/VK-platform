@@ -153,7 +153,7 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
         if (completed != null) {
             return storedCountResult(completed);
         }
-        List<SigningKey> batch = keys.lockOtherVersions(
+        List<SigningKey> batch = keys.lockNotProtectedBy(
                 protector.currentProtectionKeyVersion(),
                 batchSize
         );
@@ -169,7 +169,7 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
     @Transactional
     public SigningKeySummary compromise(String keyId, OperatorContext context) {
         Objects.requireNonNull(context);
-        String requiredKeyId = requireKeyId(keyId);
+        String requiredKeyId = SigningKey.requireValidId(keyId);
         operationGuard.lock(OPERATION_GUARD_ID);
         CompletedOperation completed = findCompletedOperation(COMPROMISE, requiredKeyId, context);
         if (completed != null) {
@@ -315,13 +315,6 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
             throw new IllegalStateException("stored operator result is invalid");
         }
         return operation.resultCount();
-    }
-
-    private static String requireKeyId(String value) {
-        if (value == null || !value.matches("[A-Za-z0-9._-]{1,128}")) {
-            throw new IllegalArgumentException("signing-key ID is invalid");
-        }
-        return value;
     }
 
     private static SigningKeySummary summary(SigningKey key) {

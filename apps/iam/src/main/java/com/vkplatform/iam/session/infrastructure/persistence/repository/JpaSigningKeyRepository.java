@@ -52,7 +52,7 @@ class JpaSigningKeyRepository implements SigningKeyRepository {
     }
 
     @Override
-    public List<SigningKey> lockOtherVersions(String version, int limit) {
+    public List<SigningKey> lockNotProtectedBy(String version, int limit) {
         return rows.findLockedByProtectionKeyVersionNotOrderByIdAsc(version, PageRequest.of(0, limit))
                 .stream().map(SigningKeyEntity::toDomain).toList();
     }

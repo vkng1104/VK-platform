@@ -42,7 +42,7 @@ public class OAuthSigningConfiguration {
             SigningKeyOperationGuardRepository guard,
             SigningKeyRepository keys,
             SigningKeyEventRepository events,
-            OperatorOperationRepository ledger,
+            OperatorOperationRepository completedOperations,
             SigningKeyProtector protector,
             SigningKeyFactory factory,
             OAuthAuthorizationProperties authorization,
@@ -50,7 +50,7 @@ public class OAuthSigningConfiguration {
             Clock clock
     ) {
         return new SigningKeyLifecycleService(
-                guard, keys, events, ledger, protector, factory,
+                guard, keys, events, completedOperations, protector, factory,
                 authorization.accessTokenTtl().plus(properties.publicationSafetyOverlap()), clock
         );
     }

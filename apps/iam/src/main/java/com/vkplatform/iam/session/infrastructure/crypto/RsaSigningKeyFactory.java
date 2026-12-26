@@ -72,7 +72,7 @@ public final class RsaSigningKeyFactory implements SigningKeyFactory {
 
     private String requireBootstrapKeyId() {
         requireConfigured(bootstrapProperties.signingKeyId(), "IAM_OAUTH_SIGNING_KEY_ID");
-        return requireKeyId(bootstrapProperties.signingKeyId());
+        return SigningKey.requireValidId(bootstrapProperties.signingKeyId());
     }
 
     private static KeyPair generateKeyPair() {
@@ -87,13 +87,6 @@ public final class RsaSigningKeyFactory implements SigningKeyFactory {
 
     private static String generatedKeyId() {
         return "rsa-" + UUID.randomUUID();
-    }
-
-    private static String requireKeyId(String value) {
-        if (value == null || !value.matches("[A-Za-z0-9._-]{1,128}")) {
-            throw new IllegalArgumentException("signing-key ID is invalid");
-        }
-        return value;
     }
 
     private static void requireConfigured(String value, String name) {
