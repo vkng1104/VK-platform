@@ -2,7 +2,7 @@ package com.vkplatform.iam.session.infrastructure.config;
 
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService.AccessTokenWindow;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -36,13 +36,13 @@ class OAuthTokenClaimsCustomizerTest {
     private static final UUID SESSION_ID = UUID.fromString("68612245-a543-4b06-9406-3fdc2d62d878");
 
     private OAuthTokenLifecycleService tokenLifecycle;
-    private SigningKeyRuntime signingKeys;
+    private SigningKeyProvider signingKeys;
     private OAuthTokenClaimsCustomizer customizer;
 
     @BeforeEach
     void setUp() {
         tokenLifecycle = mock(OAuthTokenLifecycleService.class);
-        signingKeys = mock(SigningKeyRuntime.class);
+        signingKeys = mock(SigningKeyProvider.class);
         when(signingKeys.activeSigningKeyId()).thenReturn("oauth-signing-2026");
         customizer = new OAuthTokenClaimsCustomizer(
                 tokenLifecycle,

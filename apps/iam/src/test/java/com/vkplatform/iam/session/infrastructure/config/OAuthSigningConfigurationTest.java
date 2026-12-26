@@ -6,7 +6,7 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -50,8 +50,8 @@ class OAuthSigningConfigurationTest {
                 .keyID("oauth-signing-2026")
                 .build();
         OAuthAuthorizationProperties authorization = authorization(Duration.ofMinutes(5));
-        SigningKeyRuntime signingKeys = mock(SigningKeyRuntime.class);
-        when(signingKeys.select(any())).thenAnswer(invocation -> invocation
+        SigningKeyProvider signingKeys = mock(SigningKeyProvider.class);
+        when(signingKeys.selectPublishedKeys(any())).thenAnswer(invocation -> invocation
                 .<com.nimbusds.jose.jwk.JWKSelector>getArgument(0)
                 .select(new JWKSet(signingKey)));
         JWKSource<SecurityContext> source = configuration.oauthSigningJwkSource(
@@ -97,7 +97,7 @@ class OAuthSigningConfigurationTest {
         );
 
         assertThatThrownBy(() -> configuration.oauthSigningJwkSource(
-                mock(SigningKeyRuntime.class),
+                mock(SigningKeyProvider.class),
                 oauth,
                 authorization(Duration.ofMinutes(5))
         )).isInstanceOf(IllegalStateException.class)

@@ -14,16 +14,18 @@ public final class AesGcmSigningKeyProtector implements SigningKeyProtector {
     private static final int NONCE_BYTES = 12;
     private static final int TAG_BITS = 128;
 
-    private final String currentVersion;
+    private final String currentProtectionKeyVersion;
     private final Map<String, SecretKeySpec> protectionKeys;
     private final SecureRandom random;
 
     public AesGcmSigningKeyProtector(
-            String currentVersion,
+            String currentProtectionKeyVersion,
             Map<String, String> encodedProtectionKeys,
             SecureRandom random
     ) {
-        if (currentVersion == null || currentVersion.isBlank() || currentVersion.length() > 64) {
+        if (currentProtectionKeyVersion == null
+                || currentProtectionKeyVersion.isBlank()
+                || currentProtectionKeyVersion.length() > 64) {
             throw new IllegalStateException("current signing-key protection version is invalid");
         }
         if (encodedProtectionKeys == null || encodedProtectionKeys.isEmpty()) {
@@ -34,10 +36,10 @@ public final class AesGcmSigningKeyProtector implements SigningKeyProtector {
                 requireVersion(version),
                 decode(encoded)
         ));
-        if (!decoded.containsKey(currentVersion)) {
+        if (!decoded.containsKey(currentProtectionKeyVersion)) {
             throw new IllegalStateException("current signing-key protection version has no configured key");
         }
-        this.currentVersion = currentVersion;
+        this.currentProtectionKeyVersion = currentProtectionKeyVersion;
         this.protectionKeys = Map.copyOf(decoded);
         this.random = java.util.Objects.requireNonNull(random);
     }
@@ -61,8 +63,8 @@ public final class AesGcmSigningKeyProtector implements SigningKeyProtector {
     }
 
     @Override
-    public String currentVersion() {
-        return currentVersion;
+    public String currentProtectionKeyVersion() {
+        return currentProtectionKeyVersion;
     }
 
     @Override
@@ -70,8 +72,8 @@ public final class AesGcmSigningKeyProtector implements SigningKeyProtector {
         byte[] nonce = new byte[NONCE_BYTES];
         random.nextBytes(nonce);
         return new EncryptedPrivateKey(
-                currentVersion,
-                cipher(Cipher.ENCRYPT_MODE, keyId, currentVersion, privateKey, nonce),
+                currentProtectionKeyVersion,
+                cipher(Cipher.ENCRYPT_MODE, keyId, currentProtectionKeyVersion, privateKey, nonce),
                 nonce
         );
     }

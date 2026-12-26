@@ -4,7 +4,7 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.vkplatform.iam.session.infrastructure.crypto.AesGcmSigningKeyProtector;
 import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProtector;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,7 +38,7 @@ public class OAuthSigningConfiguration {
 
     @Bean
     JWKSource<SecurityContext> oauthSigningJwkSource(
-            SigningKeyRuntime signingKeys,
+            SigningKeyProvider signingKeys,
             OAuthProperties oauth,
             OAuthAuthorizationProperties authorization
     ) {
@@ -47,20 +47,20 @@ public class OAuthSigningConfiguration {
                     "IAM_OAUTH_JWKS_CACHE_TTL cannot exceed IAM_OAUTH_ACCESS_TOKEN_TTL"
             );
         }
-        return (selector, context) -> signingKeys.select(selector);
+        return (selector, context) -> signingKeys.selectPublishedKeys(selector);
     }
 
     @Bean
-    JwtEncoder oauthJwtEncoder(JWKSource<SecurityContext> signingKeys) {
-        return new NimbusJwtEncoder(signingKeys);
+    JwtEncoder oauthJwtEncoder(JWKSource<SecurityContext> jwkSource) {
+        return new NimbusJwtEncoder(jwkSource);
     }
 
     @Bean
     JwtDecoder oauthJwtDecoder(
-            JWKSource<SecurityContext> signingKeys,
+            JWKSource<SecurityContext> jwkSource,
             OAuthAuthorizationProperties properties
     ) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(signingKeys).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(jwkSource).build();
         OAuth2TokenValidator<Jwt> audience = token -> token.getAudience().contains(properties.audience())
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(new OAuth2Error(

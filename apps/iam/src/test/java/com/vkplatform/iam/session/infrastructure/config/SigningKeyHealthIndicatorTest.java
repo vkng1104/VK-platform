@@ -1,6 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.health.contributor.Status;
 
@@ -11,13 +11,13 @@ import static org.mockito.Mockito.when;
 class SigningKeyHealthIndicatorTest {
     @Test
     void reportsUpOnlyForADecryptableConsistentActiveKey() {
-        SigningKeyRuntime store = mock(SigningKeyRuntime.class);
-        SigningKeyHealthIndicator indicator = new SigningKeyHealthIndicator(store);
-        when(store.readiness()).thenReturn(new SigningKeyRuntime.Readiness(true, null));
+        SigningKeyProvider signingKeys = mock(SigningKeyProvider.class);
+        SigningKeyHealthIndicator indicator = new SigningKeyHealthIndicator(signingKeys);
+        when(signingKeys.readiness()).thenReturn(new SigningKeyProvider.Readiness(true, null));
 
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
 
-        when(store.readiness()).thenReturn(new SigningKeyRuntime.Readiness(
+        when(signingKeys.readiness()).thenReturn(new SigningKeyProvider.Readiness(
                 false,
                 "active_signing_key_unusable"
         ));

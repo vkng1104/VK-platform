@@ -5,10 +5,10 @@ import com.nimbusds.jose.jwk.JWKSelector;
 
 import java.util.List;
 
-public interface SigningKeyRuntime {
+public interface SigningKeyProvider {
     String activeSigningKeyId();
 
-    List<JWK> select(JWKSelector selector);
+    List<JWK> selectPublishedKeys(JWKSelector selector);
 
     Readiness readiness();
 

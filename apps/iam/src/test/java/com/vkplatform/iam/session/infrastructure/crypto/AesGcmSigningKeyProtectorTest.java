@@ -27,13 +27,13 @@ class AesGcmSigningKeyProtectorTest {
         assertThat(first.ciphertext()).isNotEqualTo(plaintext);
         assertThat(protector.decrypt(
                 "key-1",
-                first.version(),
+                first.protectionKeyVersion(),
                 first.ciphertext(),
                 first.nonce()
         )).containsExactly(plaintext);
         assertThatThrownBy(() -> protector.decrypt(
                 "key-2",
-                first.version(),
+                first.protectionKeyVersion(),
                 first.ciphertext(),
                 first.nonce()
         )).isInstanceOf(IllegalStateException.class);
@@ -59,11 +59,11 @@ class AesGcmSigningKeyProtectorTest {
 
         assertThat(rotating.decrypt(
                 "key-1",
-                ciphertext.version(),
+                ciphertext.protectionKeyVersion(),
                 ciphertext.ciphertext(),
                 ciphertext.nonce()
         )).containsExactly(1, 2, 3);
-        assertThat(rotating.encrypt("key-1", new byte[]{4}).version()).isEqualTo("v2");
+        assertThat(rotating.encrypt("key-1", new byte[]{4}).protectionKeyVersion()).isEqualTo("v2");
     }
 
     @Test
@@ -103,10 +103,10 @@ class AesGcmSigningKeyProtectorTest {
     }
 
     private static AesGcmSigningKeyProtector protector(
-            String currentVersion,
+            String currentProtectionKeyVersion,
             Map<String, String> keys
     ) {
-        return new AesGcmSigningKeyProtector(currentVersion, keys, new SecureRandom());
+        return new AesGcmSigningKeyProtector(currentProtectionKeyVersion, keys, new SecureRandom());
     }
 
     private static byte[] filled(byte value) {

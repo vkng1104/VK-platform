@@ -2,7 +2,7 @@ package com.vkplatform.iam.session.infrastructure.config;
 
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService.AccessTokenWindow;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
@@ -15,12 +15,12 @@ import java.util.UUID;
 final class OAuthTokenClaimsCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
     private final OAuthTokenLifecycleService tokenLifecycle;
     private final OAuthAuthorizationProperties properties;
-    private final SigningKeyRuntime signingKeys;
+    private final SigningKeyProvider signingKeys;
 
     OAuthTokenClaimsCustomizer(
             OAuthTokenLifecycleService tokenLifecycle,
             OAuthAuthorizationProperties properties,
-            SigningKeyRuntime signingKeys
+            SigningKeyProvider signingKeys
     ) {
         this.tokenLifecycle = tokenLifecycle;
         this.properties = properties;

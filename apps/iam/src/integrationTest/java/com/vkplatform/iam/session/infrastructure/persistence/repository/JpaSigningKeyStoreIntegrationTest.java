@@ -184,7 +184,7 @@ class JpaSigningKeyStoreIntegrationTest {
                 java.time.OffsetDateTime.class,
                 original.id()
         ).toInstant()).isEqualTo(deadline);
-        assertThat(store.select(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactlyInAnyOrder(original.id(), active.id());
 
@@ -195,7 +195,7 @@ class JpaSigningKeyStoreIntegrationTest {
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
         assertThat(recordedOperations("retire-at-boundary")).isOne();
-        assertThat(store.select(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
     }
@@ -219,7 +219,7 @@ class JpaSigningKeyStoreIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM iam_session.signing_keys WHERE status = 'ACTIVE'
                 """, Integer.class)).isOne();
-        assertThat(store.select(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .doesNotContain(compromised.id())
                 .hasSize(1);
@@ -234,11 +234,11 @@ class JpaSigningKeyStoreIntegrationTest {
                 WHERE id = ?
                 """, active.id());
 
-        assertThat(store.select(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
         assertThat(store.readiness())
-                .isEqualTo(new com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime.Readiness(
+                .isEqualTo(new com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider.Readiness(
                         false,
                         "active_signing_key_unusable"
                 ));
@@ -261,7 +261,7 @@ class JpaSigningKeyStoreIntegrationTest {
                 pair.getPublic().getEncoded(),
                 old.ciphertext(),
                 old.nonce(),
-                old.version(),
+                old.protectionKeyVersion(),
                 NOW
         ));
 
@@ -316,7 +316,7 @@ class JpaSigningKeyStoreIntegrationTest {
                 extraPair.getPublic().getEncoded(),
                 encrypted.ciphertext(),
                 encrypted.nonce(),
-                encrypted.version(),
+                encrypted.protectionKeyVersion(),
                 NOW
         ))).isInstanceOf(DataIntegrityViolationException.class);
     }

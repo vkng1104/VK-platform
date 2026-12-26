@@ -26,8 +26,8 @@ interface SpringDataSigningKeyRepository extends JpaRepository<SigningKeyEntity,
     Optional<SigningKeyEntity> findLockedById(String id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    List<SigningKeyEntity> findByProtectionKeyVersionNotOrderByIdAsc(
-            String version,
+    List<SigningKeyEntity> findLockedByProtectionKeyVersionNotOrderByIdAsc(
+            String protectionKeyVersion,
             Pageable pageable
     );
 

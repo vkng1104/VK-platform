@@ -16,7 +16,7 @@ import com.vkplatform.iam.session.infrastructure.config.OAuthProperties;
 import com.vkplatform.iam.session.infrastructure.config.SigningKeyProperties;
 import com.vkplatform.iam.session.infrastructure.crypto.RsaKeyLoader;
 import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProtector;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyRuntime;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import com.vkplatform.iam.session.infrastructure.persistence.entity.OperatorOperationEntity;
 import com.vkplatform.iam.session.infrastructure.persistence.entity.SigningKeyEntity;
 import com.vkplatform.iam.session.infrastructure.persistence.entity.SigningKeyEventEntity;
@@ -49,7 +49,7 @@ import java.util.concurrent.ConcurrentMap;
 
 @Component
 @ConditionalOnProperty(name = "iam.oauth.enabled", havingValue = "true")
-public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRuntime {
+public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyProvider {
     private static final short OPERATION_GUARD_ID = 1;
     private static final String BOOTSTRAP = "bootstrap-signing-key";
     private static final String ROTATE = "rotate-signing-key";
@@ -57,33 +57,33 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
     private static final String REENCRYPT = "reencrypt-signing-keys";
     private static final String COMPROMISE = "compromise-signing-key";
 
-    private final SpringDataSigningKeyOperationGuardRepository guard;
+    private final SpringDataSigningKeyOperationGuardRepository operationGuard;
     private final SpringDataSigningKeyRepository keys;
     private final SpringDataSigningKeyEventRepository events;
-    private final SpringDataOperatorOperationRepository operations;
+    private final SpringDataOperatorOperationRepository completedOperations;
     private final SigningKeyProtector protector;
     private final SigningKeyProperties properties;
     private final OAuthProperties bootstrapProperties;
     private final OAuthAuthorizationProperties authorizationProperties;
     private final Clock clock;
-    private final ConcurrentMap<String, CachedSigner> signerCache = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, CachedPublicKey> publicKeyCache = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CachedSigningJwk> signingJwkCache = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CachedPublicJwk> publicJwkCache = new ConcurrentHashMap<>();
 
     JpaSigningKeyStore(
-            SpringDataSigningKeyOperationGuardRepository guard,
+            SpringDataSigningKeyOperationGuardRepository operationGuard,
             SpringDataSigningKeyRepository keys,
             SpringDataSigningKeyEventRepository events,
-            SpringDataOperatorOperationRepository operations,
+            SpringDataOperatorOperationRepository completedOperations,
             SigningKeyProtector protector,
             SigningKeyProperties properties,
             OAuthProperties bootstrapProperties,
             OAuthAuthorizationProperties authorizationProperties,
             Clock clock
     ) {
-        this.guard = guard;
+        this.operationGuard = operationGuard;
         this.keys = keys;
         this.events = events;
-        this.operations = operations;
+        this.completedOperations = completedOperations;
         this.protector = protector;
         this.properties = properties;
         this.bootstrapProperties = bootstrapProperties;
@@ -96,23 +96,23 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
     public SigningKeySummary bootstrap(OperatorContext context) {
         Objects.requireNonNull(context);
         lockOperations();
-        OperatorOperationEntity retry = retry(BOOTSTRAP, null, context);
-        if (retry != null) {
-            return completedKey(retry);
+        OperatorOperationEntity completed = findCompletedOperation(BOOTSTRAP, null, context);
+        if (completed != null) {
+            return storedKeyResult(completed);
         }
         Instant now = clock.instant();
         SigningKeyEntity active = keys.findLockedByStatus(SigningKeyStatus.ACTIVE).orElse(null);
         if (active == null) {
-            active = saveNewKey(
+            active = saveNewActiveKey(
                     requireBootstrapKeyId(),
                     loadBootstrapPair(),
                     now,
                     SigningKeyEventType.BOOTSTRAPPED,
                     context
             );
-            invalidateAfterCommit();
+            clearKeyCachesAfterCommit();
         }
-        complete(BOOTSTRAP, null, active.id(), null, context, now);
+        recordCompletedOperation(BOOTSTRAP, null, active.id(), null, context, now);
         return summary(active);
     }
 
@@ -121,9 +121,9 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
     public SigningKeySummary rotate(OperatorContext context) {
         Objects.requireNonNull(context);
         lockOperations();
-        OperatorOperationEntity retry = retry(ROTATE, null, context);
-        if (retry != null) {
-            return completedKey(retry);
+        OperatorOperationEntity completed = findCompletedOperation(ROTATE, null, context);
+        if (completed != null) {
+            return storedKeyResult(completed);
         }
         Instant now = clock.instant();
         SigningKeyEntity active = keys.findLockedByStatus(SigningKeyStatus.ACTIVE)
@@ -135,15 +135,15 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         );
         appendEvent(active.id(), SigningKeyEventType.ROTATION_STARTED, context, now);
         keys.flush();
-        SigningKeyEntity next = saveNewKey(
+        SigningKeyEntity next = saveNewActiveKey(
                 generatedKeyId(),
                 generateKeyPair(),
                 now,
                 SigningKeyEventType.ACTIVATED,
                 context
         );
-        complete(ROTATE, null, next.id(), null, context, now);
-        invalidateAfterCommit();
+        recordCompletedOperation(ROTATE, null, next.id(), null, context, now);
+        clearKeyCachesAfterCommit();
         return summary(next);
     }
 
@@ -152,9 +152,9 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
     public int retireExpired(OperatorContext context) {
         Objects.requireNonNull(context);
         lockOperations();
-        OperatorOperationEntity retry = retry(RETIRE, null, context);
-        if (retry != null) {
-            return completedCount(retry);
+        OperatorOperationEntity completed = findCompletedOperation(RETIRE, null, context);
+        if (completed != null) {
+            return storedCountResult(completed);
         }
         Instant now = clock.instant();
         List<SigningKeyEntity> expired = keys
@@ -173,8 +173,8 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                 retired++;
             }
         }
-        complete(RETIRE, null, null, retired, context, now);
-        invalidateAfterCommit();
+        recordCompletedOperation(RETIRE, null, null, retired, context, now);
+        clearKeyCachesAfterCommit();
         return retired;
     }
 
@@ -187,21 +187,21 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         }
         lockOperations();
         String target = Integer.toString(batchSize);
-        OperatorOperationEntity retry = retry(REENCRYPT, target, context);
-        if (retry != null) {
-            return completedCount(retry);
+        OperatorOperationEntity completed = findCompletedOperation(REENCRYPT, target, context);
+        if (completed != null) {
+            return storedCountResult(completed);
         }
-        List<SigningKeyEntity> batch = keys.findByProtectionKeyVersionNotOrderByIdAsc(
-                protector.currentVersion(),
+        List<SigningKeyEntity> batch = keys.findLockedByProtectionKeyVersionNotOrderByIdAsc(
+                protector.currentProtectionKeyVersion(),
                 PageRequest.of(0, batchSize)
         );
         Instant now = clock.instant();
         for (SigningKeyEntity key : batch) {
-            reencrypt(key, context, now);
+            reencryptKey(key, context, now);
         }
-        complete(REENCRYPT, target, null, batch.size(), context, now);
+        recordCompletedOperation(REENCRYPT, target, null, batch.size(), context, now);
         if (!batch.isEmpty()) {
-            invalidateAfterCommit();
+            clearKeyCachesAfterCommit();
         }
         return batch.size();
     }
@@ -212,9 +212,9 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         Objects.requireNonNull(context);
         String requiredKeyId = requireKeyId(keyId);
         lockOperations();
-        OperatorOperationEntity retry = retry(COMPROMISE, requiredKeyId, context);
-        if (retry != null) {
-            return completedKey(retry);
+        OperatorOperationEntity completed = findCompletedOperation(COMPROMISE, requiredKeyId, context);
+        if (completed != null) {
+            return storedKeyResult(completed);
         }
         Instant now = clock.instant();
         SigningKeyEntity compromised = keys.findLockedById(requiredKeyId)
@@ -224,7 +224,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
             appendEvent(compromised.id(), SigningKeyEventType.COMPROMISED, context, now);
             if (replaceActive) {
                 keys.flush();
-                saveNewKey(
+                saveNewActiveKey(
                         generatedKeyId(),
                         generateKeyPair(),
                         now,
@@ -232,9 +232,9 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                         context
                 );
             }
-            invalidateAfterCommit();
+            clearKeyCachesAfterCommit();
         }
-        complete(COMPROMISE, requiredKeyId, compromised.id(), null, context, now);
+        recordCompletedOperation(COMPROMISE, requiredKeyId, compromised.id(), null, context, now);
         return summary(compromised);
     }
 
@@ -248,11 +248,11 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
 
     @Transactional(readOnly = true)
     @Override
-    public List<JWK> select(JWKSelector selector) {
+    public List<JWK> selectPublishedKeys(JWKSelector selector) {
         Set<String> requestedKeyIds = selector.getMatcher().getKeyIDs();
         if (requestedKeyIds != null && !requestedKeyIds.isEmpty()) {
             List<JWK> candidates = requestedKeyIds.stream()
-                    .map(this::signerIfPublished)
+                    .map(this::publishedSigningJwk)
                     .flatMap(java.util.Optional::stream)
                     .map(key -> (JWK) key)
                     .toList();
@@ -270,7 +270,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
             if (active == null) {
                 return new Readiness(false, "active_signing_key_missing");
             }
-            signer(active);
+            signingJwk(active);
             return new Readiness(true, null);
         } catch (RuntimeException exception) {
             return new Readiness(false, "active_signing_key_unusable");
@@ -289,7 +289,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         return List.copyOf(published);
     }
 
-    private java.util.Optional<RSAKey> signerIfPublished(String keyId) {
+    private java.util.Optional<RSAKey> publishedSigningJwk(String keyId) {
         SigningKeyEntity key = keys.findById(keyId).orElse(null);
         if (key == null) {
             return java.util.Optional.empty();
@@ -298,26 +298,26 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         boolean published = key.status() == SigningKeyStatus.ACTIVE
                 || (key.status() == SigningKeyStatus.RETIRING
                 && key.publishUntil().isAfter(now));
-        return published ? java.util.Optional.of(signer(key)) : java.util.Optional.empty();
+        return published ? java.util.Optional.of(signingJwk(key)) : java.util.Optional.empty();
     }
 
-    private RSAKey signer(SigningKeyEntity entity) {
-        CachedSigner cached = signerCache.get(entity.id());
+    private RSAKey signingJwk(SigningKeyEntity entity) {
+        CachedSigningJwk cached = signingJwkCache.get(entity.id());
         if (cached != null && cached.version() == entity.version()) {
             return cached.key();
         }
         RSAKey loaded = toJwk(entity, true);
-        signerCache.put(entity.id(), new CachedSigner(entity.version(), loaded));
+        signingJwkCache.put(entity.id(), new CachedSigningJwk(entity.version(), loaded));
         return loaded;
     }
 
     private RSAKey publicJwk(SigningKeyEntity entity) {
-        CachedPublicKey cached = publicKeyCache.get(entity.id());
+        CachedPublicJwk cached = publicJwkCache.get(entity.id());
         if (cached != null && cached.version() == entity.version()) {
             return cached.key();
         }
         RSAKey loaded = toJwk(entity, false);
-        publicKeyCache.put(entity.id(), new CachedPublicKey(entity.version(), loaded));
+        publicJwkCache.put(entity.id(), new CachedPublicJwk(entity.version(), loaded));
         return loaded;
     }
 
@@ -357,7 +357,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         }
     }
 
-    private void reencrypt(SigningKeyEntity key, OperatorContext context, Instant now) {
+    private void reencryptKey(SigningKeyEntity key, OperatorContext context, Instant now) {
         byte[] plaintext = protector.decrypt(
                 key.id(),
                 key.protectionKeyVersion(),
@@ -372,7 +372,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
             );
             verified = protector.decrypt(
                     key.id(),
-                    replacement.version(),
+                    replacement.protectionKeyVersion(),
                     replacement.ciphertext(),
                     replacement.nonce()
             );
@@ -380,7 +380,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                 throw new IllegalStateException("signing-key re-encryption verification failed");
             }
             key.replaceProtection(
-                    replacement.version(),
+                    replacement.protectionKeyVersion(),
                     replacement.ciphertext(),
                     replacement.nonce()
             );
@@ -393,7 +393,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         }
     }
 
-    private SigningKeyEntity saveNewKey(
+    private SigningKeyEntity saveNewActiveKey(
             String keyId,
             KeyPair pair,
             Instant now,
@@ -411,7 +411,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                     pair.getPublic().getEncoded(),
                     encrypted.ciphertext(),
                     encrypted.nonce(),
-                    encrypted.version(),
+                    encrypted.protectionKeyVersion(),
                     now
             ));
             appendEvent(keyId, eventType, context, now);
@@ -437,12 +437,17 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         ));
     }
 
-    private OperatorOperationEntity retry(
+    /**
+     * Idempotency check: the operation ID is the idempotency key. Returns the earlier run's record so
+     * the caller can return its result instead of repeating the work, or null on the first run.
+     * Reusing an ID for a different operation, actor, or target is rejected.
+     */
+    private OperatorOperationEntity findCompletedOperation(
             String type,
             String target,
             OperatorContext context
     ) {
-        OperatorOperationEntity existing = operations.findById(context.operationId()).orElse(null);
+        OperatorOperationEntity existing = completedOperations.findById(context.operationId()).orElse(null);
         if (existing == null) {
             return null;
         }
@@ -454,7 +459,8 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         return existing;
     }
 
-    private void complete(
+    /** Saved in the same transaction as the key change, so neither can exist without the other. */
+    private void recordCompletedOperation(
             String type,
             String target,
             String resultKeyId,
@@ -462,7 +468,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
             OperatorContext context,
             Instant now
     ) {
-        operations.save(new OperatorOperationEntity(
+        completedOperations.save(new OperatorOperationEntity(
                 context.operationId(),
                 type,
                 context.actorId(),
@@ -473,7 +479,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         ));
     }
 
-    private SigningKeySummary completedKey(OperatorOperationEntity operation) {
+    private SigningKeySummary storedKeyResult(OperatorOperationEntity operation) {
         if (operation.resultKeyId() == null) {
             throw new IllegalStateException("stored operator result is invalid");
         }
@@ -482,15 +488,19 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                 .orElseThrow(() -> new IllegalStateException("stored operator result key is missing"));
     }
 
-    private static int completedCount(OperatorOperationEntity operation) {
+    private static int storedCountResult(OperatorOperationEntity operation) {
         if (operation.resultCount() == null) {
             throw new IllegalStateException("stored operator result is invalid");
         }
         return operation.resultCount();
     }
 
+    /**
+     * Runs operations one at a time. Take this lock before the idempotency check; otherwise two calls
+     * with the same ID could both find no record and both do the work.
+     */
     private void lockOperations() {
-        guard.findLockedById(OPERATION_GUARD_ID)
+        operationGuard.findLockedById(OPERATION_GUARD_ID)
                 .orElseThrow(() -> new IllegalStateException("signing-key operation guard is missing"));
     }
 
@@ -514,10 +524,10 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         return requireKeyId(bootstrapProperties.signingKeyId());
     }
 
-    private void invalidateAfterCommit() {
+    private void clearKeyCachesAfterCommit() {
         Runnable clear = () -> {
-            signerCache.clear();
-            publicKeyCache.clear();
+            signingJwkCache.clear();
+            publicJwkCache.clear();
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -570,9 +580,9 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
         );
     }
 
-    private record CachedSigner(long version, RSAKey key) {
+    private record CachedSigningJwk(long version, RSAKey key) {
     }
 
-    private record CachedPublicKey(long version, RSAKey key) {
+    private record CachedPublicJwk(long version, RSAKey key) {
     }
 }
