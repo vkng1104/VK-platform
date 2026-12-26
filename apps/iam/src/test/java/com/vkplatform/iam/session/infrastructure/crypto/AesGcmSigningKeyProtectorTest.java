@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.crypto;
 
+import com.vkplatform.iam.session.application.port.out.SigningKeyProtector;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;

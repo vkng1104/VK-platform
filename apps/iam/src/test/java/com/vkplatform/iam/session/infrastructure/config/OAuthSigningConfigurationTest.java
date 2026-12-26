@@ -1,29 +1,29 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.nimbusds.jose.jwk.RSAKey;
-import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
-import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 
+import java.net.URI;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,17 +53,20 @@ class OAuthSigningConfigurationTest {
         SigningKeyProvider signingKeys = mock(SigningKeyProvider.class);
         when(signingKeys.selectPublishedKeys(any())).thenAnswer(invocation -> invocation
                 .<com.nimbusds.jose.jwk.JWKSelector>getArgument(0)
+                .select(new JWKSet(signingKey.toPublicJWK())));
+        when(signingKeys.selectSigningKey(any())).thenAnswer(invocation -> invocation
+                .<com.nimbusds.jose.jwk.JWKSelector>getArgument(0)
                 .select(new JWKSet(signingKey)));
-        JWKSource<SecurityContext> source = configuration.oauthSigningJwkSource(
+        JWKSource<SecurityContext> source = configuration.oauthPublicJwkSource(
                 signingKeys,
                 properties,
                 authorization
         );
-        JwtEncoder encoder = configuration.oauthJwtEncoder(source);
+        JwtEncoder encoder = configuration.oauthJwtEncoder(signingKeys);
         Instant now = Instant.now();
 
         Jwt encoded = encoder.encode(JwtEncoderParameters.from(
-                JwsHeader.with(SignatureAlgorithm.RS256).keyId(signingKey.getKeyID()).build(),
+                JwsHeader.with(SignatureAlgorithm.RS256).build(),
                 JwtClaimsSet.builder()
                         .issuer("https://iam.example.test")
                         .subject("account-123")
@@ -96,7 +99,7 @@ class OAuthSigningConfigurationTest {
                 Duration.ofMinutes(6)
         );
 
-        assertThatThrownBy(() -> configuration.oauthSigningJwkSource(
+        assertThatThrownBy(() -> configuration.oauthPublicJwkSource(
                 mock(SigningKeyProvider.class),
                 oauth,
                 authorization(Duration.ofMinutes(5))

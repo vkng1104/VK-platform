@@ -6,10 +6,14 @@ import com.vkplatform.iam.identity.api.PasswordlessIdentityOperations;
 import com.vkplatform.iam.session.api.SigningKeyOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.result.SigningKeySummary;
-import com.vkplatform.iam.session.domain.SigningKeyStatus;
+import com.vkplatform.iam.session.application.port.out.SigningKeyProtector;
+import com.vkplatform.iam.session.domain.SigningKey;
 import com.vkplatform.iam.session.infrastructure.crypto.AesGcmSigningKeyProtector;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProtector;
+import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import com.vkplatform.iam.session.infrastructure.persistence.entity.SigningKeyEntity;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +26,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -43,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 @SpringBootTest(properties = {
+        "spring.jpa.properties.hibernate.generate_statistics=true",
         "iam.session.enabled=true",
         "iam.email.provider=disabled",
         "iam.email.cleanup-enabled=false",
@@ -58,8 +65,8 @@ import static org.mockito.Mockito.mock;
         "iam.signing-keys.publication-safety-overlap=PT1M",
         "iam.signing-keys.retirement-enabled=false"
 })
-@Import(JpaSigningKeyStoreIntegrationTest.TestClockConfiguration.class)
-class JpaSigningKeyStoreIntegrationTest {
+@Import(SigningKeyLifecycleIntegrationTest.TestClockConfiguration.class)
+class SigningKeyLifecycleIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-29T04:00:00Z");
     private static final byte[] V1_KEY = filled((byte) 1);
     private static final byte[] V2_KEY = filled((byte) 2);
@@ -82,7 +89,13 @@ class JpaSigningKeyStoreIntegrationTest {
     private SigningKeyOperations operations;
 
     @Autowired
-    private JpaSigningKeyStore store;
+    private SigningKeyProvider store;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @Autowired
     private SpringDataSigningKeyRepository repository;
@@ -177,6 +190,7 @@ class JpaSigningKeyStoreIntegrationTest {
 
         SigningKeySummary active = operations.rotate(context("rotate-1"));
 
+        assertThat(operations.bootstrap(context("bootstrap-rotate"))).isEqualTo(original);
         assertThat(active.id()).startsWith("rsa-").isNotEqualTo(original.id());
         Instant deadline = NOW.plusSeconds(10).plus(Duration.ofMinutes(6));
         assertThat(jdbcTemplate.queryForObject(
@@ -190,14 +204,51 @@ class JpaSigningKeyStoreIntegrationTest {
 
         clock.set(deadline.minusMillis(1));
         assertThat(operations.retireExpired(context("retire-too-early"))).isZero();
-        assertThat(recordedOperations("retire-too-early")).isZero();
+        assertThat(recordedOperations("retire-too-early")).isOne();
         clock.set(deadline);
+        assertThat(operations.retireExpired(context("retire-too-early"))).isZero();
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
         assertThat(recordedOperations("retire-at-boundary")).isOne();
+        assertThat(operations.bootstrap(context("bootstrap-rotate"))).isEqualTo(original);
+        OperatorContext late = context("compromise-retired");
+        SigningKeySummary retired = operations.compromise(original.id(), late);
+        assertThat(retired.status()).isEqualTo("RETIRED");
+        assertThat(operations.compromise(original.id(), late)).isEqualTo(retired);
         assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
+    }
+
+    @Test
+    void publishesOnePublicSnapshotWhileRotationCommitsAndReplaysTheOriginalResult() {
+        operations.bootstrap(context("bootstrap-snapshot"));
+        clock.set(NOW.plusNanos(123456789));
+        SigningKeySummary first = operations.rotate(context("first"));
+        JWKSelector all = new JWKSelector(new JWKMatcher.Builder().build());
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+
+        SigningKeySummary next = new TransactionTemplate(transactions).execute(transaction -> {
+            SigningKeySummary replacement = operations.rotate(context("next"));
+            repository.flush();
+            // Another connection must see the complete pre-commit set in one statement.
+            long before = statistics.getPrepareStatementCount();
+            var published = CompletableFuture.supplyAsync(() -> store.selectPublishedKeys(all))
+                    .orTimeout(5, TimeUnit.SECONDS).join();
+            assertThat(statistics.getPrepareStatementCount() - before).isOne();
+            assertThat(published).allMatch(key -> !key.isPrivate())
+                    .extracting(key -> key.getKeyID())
+                    .containsExactlyInAnyOrder("bootstrap-key", first.id());
+            return replacement;
+        });
+
+        assertThat(store.selectPublishedKeys(all)).extracting(key -> key.getKeyID())
+                .containsExactlyInAnyOrder("bootstrap-key", first.id(), next.id());
+        assertThat(operations.rotate(context("first"))).isEqualTo(first);
+        assertThat(store.selectSigningKey(all)).extracting(key -> key.getKeyID()).containsExactly(next.id());
+        JWKSelector retiring = new JWKSelector(new JWKMatcher.Builder().keyID(first.id()).build());
+        assertThat(store.selectSigningKey(retiring)).isEmpty();
+        assertThat(store.selectPublishedKeys(retiring)).singleElement().matches(key -> !key.isPrivate());
     }
 
     @Test
@@ -214,6 +265,7 @@ class JpaSigningKeyStoreIntegrationTest {
                 context("compromise-1")
         );
 
+        assertThat(operations.bootstrap(context("bootstrap-compromise"))).isEqualTo(compromised);
         assertThat(result.status()).isEqualTo("COMPROMISED");
         assertThat(retry).isEqualTo(result);
         assertThat(jdbcTemplate.queryForObject("""
@@ -256,14 +308,14 @@ class JpaSigningKeyStoreIntegrationTest {
                 "old-protection",
                 pair.getPrivate().getEncoded()
         );
-        repository.saveAndFlush(new SigningKeyEntity(
+        repository.saveAndFlush(new SigningKeyEntity(new SigningKey(
                 "old-protection",
                 pair.getPublic().getEncoded(),
                 old.ciphertext(),
                 old.nonce(),
                 old.protectionKeyVersion(),
                 NOW
-        ));
+        )));
 
         assertThat(operations.reencrypt(1, context("reencrypt-1"))).isOne();
         assertThat(operations.reencrypt(1, context("reencrypt-1"))).isOne();
@@ -311,14 +363,14 @@ class JpaSigningKeyStoreIntegrationTest {
                 "forbidden-second-active",
                 extraPair.getPrivate().getEncoded()
         );
-        assertThatThrownBy(() -> repository.saveAndFlush(new SigningKeyEntity(
+        assertThatThrownBy(() -> repository.saveAndFlush(new SigningKeyEntity(new SigningKey(
                 "forbidden-second-active",
                 extraPair.getPublic().getEncoded(),
                 encrypted.ciphertext(),
                 encrypted.nonce(),
                 encrypted.protectionKeyVersion(),
                 NOW
-        ))).isInstanceOf(DataIntegrityViolationException.class);
+        )))).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private Integer recordedOperations(String operationId) {

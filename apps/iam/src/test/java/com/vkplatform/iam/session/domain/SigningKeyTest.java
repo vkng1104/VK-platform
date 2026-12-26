@@ -1,6 +1,5 @@
-package com.vkplatform.iam.session.infrastructure.persistence.entity;
+package com.vkplatform.iam.session.domain;
 
-import com.vkplatform.iam.session.domain.SigningKeyStatus;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -8,12 +7,12 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class SigningKeyEntityTest {
+class SigningKeyTest {
     private static final Instant ACTIVATED = Instant.parse("2026-10-29T01:00:00Z");
 
     @Test
     void transitionsFromActiveThroughRetiringToRetiredAtThePublicationBoundary() {
-        SigningKeyEntity key = key();
+        SigningKey key = key();
         Instant deadline = ACTIVATED.plusSeconds(360);
 
         key.beginRetirement(ACTIVATED.plusSeconds(60), deadline);
@@ -29,7 +28,7 @@ class SigningKeyEntityTest {
 
     @Test
     void compromiseIsTerminalIdempotentAndNeverRetiresTheKey() {
-        SigningKeyEntity key = key();
+        SigningKey key = key();
         Instant compromisedAt = ACTIVATED.plusSeconds(20);
 
         assertThat(key.compromise(compromisedAt)).isTrue();
@@ -46,7 +45,7 @@ class SigningKeyEntityTest {
         byte[] publicKey = new byte[]{1};
         byte[] encryptedPrivateKey = new byte[]{2};
         byte[] nonce = new byte[12];
-        SigningKeyEntity key = new SigningKeyEntity(
+        SigningKey key = new SigningKey(
                 "key-1",
                 publicKey,
                 encryptedPrivateKey,
@@ -63,8 +62,8 @@ class SigningKeyEntityTest {
         assertThat(key.encryptionNonce()[0]).isZero();
     }
 
-    private static SigningKeyEntity key() {
-        return new SigningKeyEntity(
+    private static SigningKey key() {
+        return new SigningKey(
                 "key-1",
                 new byte[]{1},
                 new byte[]{2},

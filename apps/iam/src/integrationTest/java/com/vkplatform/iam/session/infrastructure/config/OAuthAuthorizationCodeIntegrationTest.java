@@ -389,6 +389,12 @@ class OAuthAuthorizationCodeIntegrationTest {
         IssuedSession issued = issueSession();
 
         signingKeys.rotate(new OperatorContext("oauth-integration-test", "rotate-overlap"));
+        // Existing tokens must remain verifiable with just the retiring public key.
+        jdbcTemplate.update("""
+                UPDATE iam_session.signing_keys
+                SET protection_key_version = 'unavailable', version = version + 1
+                WHERE id = 'oauth-integration-key'
+                """);
 
         mockMvc.perform(get("/oauth2/jwks"))
                 .andExpect(status().isOk())
