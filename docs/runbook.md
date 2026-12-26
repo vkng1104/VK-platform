@@ -1,6 +1,6 @@
 # IAM signing-key runbook
 
-How to operate the keys behind IAM access tokens. Applies from migration V10 onwards.
+How to operate the keys behind IAM access tokens. Applies from migration V12 onwards.
 
 ## Which procedure do I need?
 
@@ -19,7 +19,7 @@ How to operate the keys behind IAM access tokens. Applies from migration V10 onw
 |---|---|---|
 | Purpose | Signs access tokens | Encrypts the RSA private keys in the database |
 | Stored in | `iam_session.signing_keys` | `IAM_SIGNING_KEY_PROTECTION_KEYS` (env or secret manager) |
-| Changed by | `rotate`, `compromise` | You change env, then run `reencrypt` |
+| Changed by | `rotate-signing-key`, `compromise-signing-key` | You change env, then run `reencrypt-signing-keys` |
 
 An RSA key moves `ACTIVE` → `RETIRING` → `RETIRED`, or to `COMPROMISED`. Tokens are accepted only if their key is `ACTIVE`, or `RETIRING` and still before `publish_until`.
 
@@ -32,13 +32,13 @@ The container needs the **same image, database and env as the running pods**. Be
 ```bash
 docker run --name iam-operator --env-file iam.env \
   -e IAM_SIGNING_KEY_RETIREMENT_ENABLED=false \
-  -e IAM_SIGNING_KEY_OPERATOR_OPERATION=rotate \
-  -e IAM_SIGNING_KEY_OPERATOR_ACTOR=<your-name> \
-  -e IAM_SIGNING_KEY_OPERATOR_OPERATION_ID=rotate-2026-12-26-1 \
+  -e IAM_OPERATOR_OPERATION=rotate-signing-key \
+  -e IAM_OPERATOR_ACTOR=<your-name> \
+  -e IAM_OPERATOR_OPERATION_ID=rotate-2026-12-26-1 \
   <iam-image>
 ```
 
-1. Wait for `Completed explicit signing-key operation` in the log. If startup fails instead, nothing was changed.
+1. Wait for `Completed explicit IAM operation` in the log. If startup fails instead, nothing was changed.
 2. The container **does not exit by itself**. Stop it, then remove it:
 
 ```bash
@@ -47,13 +47,13 @@ docker rm -f iam-operator
 
 | Operation | Extra env |
 |---|---|
-| `bootstrap` | `IAM_OAUTH_SIGNING_KEY_ID`, `IAM_OAUTH_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `IAM_OAUTH_SIGNING_PUBLIC_KEY_X509_BASE64` |
-| `rotate` | None |
-| `compromise` | `IAM_SIGNING_KEY_OPERATOR_KEY_ID` |
-| `reencrypt` | `IAM_SIGNING_KEY_OPERATOR_BATCH_SIZE` (optional, 1–1000, default 100) |
-| `retire-expired` | None. A scheduled job already does this every 5 minutes |
+| `bootstrap-signing-key` | `IAM_OAUTH_SIGNING_KEY_ID`, `IAM_OAUTH_SIGNING_PRIVATE_KEY_PKCS8_BASE64`, `IAM_OAUTH_SIGNING_PUBLIC_KEY_X509_BASE64` |
+| `rotate-signing-key` | None |
+| `compromise-signing-key` | `IAM_OPERATOR_KEY_ID` |
+| `reencrypt-signing-keys` | `IAM_OPERATOR_BATCH_SIZE` (optional, 1–1000, default 100) |
+| `retire-signing-keys` | None. A scheduled job already does this every 5 minutes |
 
-**Operation IDs.** Use a new ID for each new action. Reuse an ID only to retry the same action: it returns the first result and changes nothing. Using it for a different action fails with `operator operation ID is already in use`. A replay shows the original result even if the key has since changed. Use the state query below for current status. An explicit `retire-expired` that returns zero also consumes its ID. Empty scheduler polls leave no ledger entry.
+**Operation IDs.** Use a new ID for each new action. Reuse an ID only to retry the same action: it returns the first result and changes nothing. Using it for a different action fails with `operator operation ID is already in use`. A replay shows the original result even if the key has since changed. Use the state query below for current status. An explicit `retire-signing-keys` that returns zero also consumes its ID. Empty scheduler polls leave no ledger entry.
 
 ## Check the state
 
@@ -74,10 +74,10 @@ LIMIT 20;
 
 ## Compromise a signing key
 
-Use this when an RSA private key leaked. Whoever has it can create a valid token for any user. `rotate` is not enough, because it keeps trusting the old key until `publish_until`.
+Use this when an RSA private key leaked. Whoever has it can create a valid token for any user. `rotate-signing-key` is not enough, because it keeps trusting the old key until `publish_until`.
 
 1. Find the leaked key's ID with the first query above. If you don't know which key leaked, treat every `ACTIVE` and `RETIRING` key as leaked. `RETIRED` keys are already untrusted.
-2. Run `compromise` with `IAM_SIGNING_KEY_OPERATOR_KEY_ID=<key-id>`. If several keys leaked, run it once per key, with a new operation ID each time. Do the `ACTIVE` one first.
+2. Run `compromise-signing-key` with `IAM_OPERATOR_KEY_ID=<key-id>`. If several keys leaked, run it once per key, with a new operation ID each time. Do the `ACTIVE` one first.
 3. Check that:
    - the key is `COMPROMISED`, and exactly one key is `ACTIVE`;
    - `/oauth2/jwks` no longer lists the leaked `kid`;
@@ -112,7 +112,7 @@ IAM_SIGNING_KEY_PROTECTION_VERSION=v1
 IAM_SIGNING_KEY_PROTECTION_VERSION=v2
 ```
 
-4. Run `reencrypt` with this new env. The log shows how many rows changed. Repeat with a **new operation ID** until this returns no rows:
+4. Run `reencrypt-signing-keys` with this new env. The log shows how many rows changed. Repeat with a **new operation ID** until this returns no rows:
 
 ```sql
 SELECT id, status, protection_key_version
@@ -140,7 +140,7 @@ If the database may have leaked as well, the attacker can already decrypt the RS
 
 Nothing rotates keys automatically.
 
-1. Run `rotate`.
+1. Run `rotate-signing-key`.
 2. Check that the new key is `ACTIVE`, the old one is `RETIRING`, and `/oauth2/jwks` lists both.
 3. No cleanup is needed. The old key leaves JWKS at `publish_until` (access-token TTL + `IAM_SIGNING_KEY_PUBLICATION_SAFETY_OVERLAP`, 6 minutes by default), and the scheduled job then marks it `RETIRED`.
 
@@ -167,7 +167,7 @@ openssl pkcs8 -topk8 -nocrypt -in signing.pem -outform DER | base64 | tr -d '\n'
 openssl pkey -in signing.pem -pubout -outform DER | base64 | tr -d '\n'
 ```
 
-3. Run `bootstrap`, then check that `/readyz` returns `ready`.
+3. Run `bootstrap-signing-key`, then check that `/readyz` returns `ready`.
 4. Remove the `IAM_OAUTH_SIGNING_*` values from env, and delete `signing.pem`.
 
 ## Troubleshooting
@@ -179,6 +179,6 @@ openssl pkey -in signing.pem -pubout -outform DER | base64 | tr -d '\n'
 | `current signing-key protection version has no configured key` | `PROTECTION_VERSION` names a key that is not in `PROTECTION_KEYS` | Fix the env |
 | `signing-key protection key must contain exactly 32 bytes` | Wrong AES key length | Generate it with `openssl rand -base64 32` |
 | `operator operation ID is already in use` | The ID was used for a different action, actor, key or batch size | Use a new ID |
-| `signing key was not found` | Wrong `IAM_SIGNING_KEY_OPERATOR_KEY_ID` | Copy the ID from the query above |
+| `signing key was not found` | Wrong `IAM_OPERATOR_KEY_ID` | Copy the ID from the query above |
 
-Locally, `docker-compose.yml` does not pass the `IAM_OAUTH_*` or `IAM_SIGNING_KEY_*` values to the `iam` service. Setting them in `.env` has no effect there; pass them with `-e` or `--env-file`.
+Locally, `docker-compose.yml` does not pass the `IAM_OAUTH_*`, `IAM_SIGNING_KEY_*` or `IAM_OPERATOR_*` values to the `iam` service. Setting them in `.env` has no effect there; pass them with `-e` or `--env-file`.

@@ -3,6 +3,7 @@ package com.vkplatform.iam.session.application.service;
 import com.vkplatform.iam.session.api.SigningKeyOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.result.SigningKeySummary;
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository.CompletedOperation;
 import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository;
 import com.vkplatform.iam.session.application.port.out.SigningKeyEventRepository;
@@ -41,6 +42,7 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
     private final SigningKeyProtector protector;
     private final SigningKeyFactory factory;
     private final Duration publicationWindow;
+    private final IamSecurityTelemetry telemetry;
     private final Clock clock;
 
     public SigningKeyLifecycleService(
@@ -51,6 +53,7 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
             SigningKeyProtector protector,
             SigningKeyFactory factory,
             Duration publicationWindow,
+            IamSecurityTelemetry telemetry,
             Clock clock
     ) {
         this.operationGuard = Objects.requireNonNull(operationGuard);
@@ -60,6 +63,7 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
         this.protector = Objects.requireNonNull(protector);
         this.factory = Objects.requireNonNull(factory);
         this.publicationWindow = Objects.requireNonNull(publicationWindow);
+        this.telemetry = Objects.requireNonNull(telemetry);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -86,9 +90,15 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
     @Transactional
     public SigningKeySummary rotate(OperatorContext context) {
         Objects.requireNonNull(context);
+        long startedAt = telemetry.start();
         operationGuard.lock(OPERATION_GUARD_ID);
         CompletedOperation completed = findCompletedOperation(ROTATE, null, context);
         if (completed != null) {
+            telemetry.record(
+                    IamSecurityTelemetry.Operation.SIGNING_KEY_ROTATION,
+                    IamSecurityTelemetry.Outcome.NOOP,
+                    startedAt
+            );
             return storedKeyResult(completed);
         }
         Instant now = operationTime();
@@ -101,6 +111,11 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
         SigningKey next = factory.generate(now);
         activate(next, SigningKeyEventType.ACTIVATED, context, now);
         recordCompletedOperation(ROTATE, null, next.id(), null, context, now);
+        telemetry.recordAfterCommit(
+                IamSecurityTelemetry.Operation.SIGNING_KEY_ROTATION,
+                IamSecurityTelemetry.Outcome.SUCCESS,
+                startedAt
+        );
         return summary(next);
     }
 
@@ -169,10 +184,16 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
     @Transactional
     public SigningKeySummary compromise(String keyId, OperatorContext context) {
         Objects.requireNonNull(context);
+        long startedAt = telemetry.start();
         String requiredKeyId = SigningKey.requireValidId(keyId);
         operationGuard.lock(OPERATION_GUARD_ID);
         CompletedOperation completed = findCompletedOperation(COMPROMISE, requiredKeyId, context);
         if (completed != null) {
+            telemetry.record(
+                    IamSecurityTelemetry.Operation.SIGNING_KEY_COMPROMISE,
+                    IamSecurityTelemetry.Outcome.NOOP,
+                    startedAt
+            );
             return storedKeyResult(completed);
         }
         Instant now = operationTime();
@@ -188,6 +209,11 @@ public class SigningKeyLifecycleService implements SigningKeyOperations {
             }
         }
         recordCompletedOperation(COMPROMISE, requiredKeyId, compromised.id(), null, context, now);
+        telemetry.recordAfterCommit(
+                IamSecurityTelemetry.Operation.SIGNING_KEY_COMPROMISE,
+                IamSecurityTelemetry.Outcome.SUCCESS,
+                startedAt
+        );
         return summary(compromised);
     }
 
