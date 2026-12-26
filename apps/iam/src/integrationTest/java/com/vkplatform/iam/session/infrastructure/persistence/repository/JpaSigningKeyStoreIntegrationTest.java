@@ -190,9 +190,11 @@ class JpaSigningKeyStoreIntegrationTest {
 
         clock.set(deadline.minusMillis(1));
         assertThat(operations.retireExpired(context("retire-too-early"))).isZero();
+        assertThat(recordedOperations("retire-too-early")).isZero();
         clock.set(deadline);
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
         assertThat(operations.retireExpired(context("retire-at-boundary"))).isOne();
+        assertThat(recordedOperations("retire-at-boundary")).isOne();
         assertThat(store.select(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
@@ -317,6 +319,14 @@ class JpaSigningKeyStoreIntegrationTest {
                 encrypted.version(),
                 NOW
         ))).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private Integer recordedOperations(String operationId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM iam_session.operator_operations WHERE operation_id = ?",
+                Integer.class,
+                operationId
+        );
     }
 
     private static OperatorContext context(String operationId) {

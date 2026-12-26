@@ -162,6 +162,10 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
                         SigningKeyStatus.RETIRING,
                         now
                 );
+        if (expired.isEmpty()) {
+            // The scheduler polls with a new operation ID each run, so a no-op is not recorded.
+            return 0;
+        }
         int retired = 0;
         for (SigningKeyEntity key : expired) {
             if (key.retire(now)) {
@@ -170,9 +174,7 @@ public class JpaSigningKeyStore implements SigningKeyOperations, SigningKeyRunti
             }
         }
         complete(RETIRE, null, null, retired, context, now);
-        if (retired > 0) {
-            invalidateAfterCommit();
-        }
+        invalidateAfterCommit();
         return retired;
     }
 
