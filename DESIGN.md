@@ -229,6 +229,7 @@ request with an IAM access token
 
 - Wrap each protected route with `RequireUser` where its handler registers it. Routes are public unless wrapped.
 - The API never calls IAM to check a request. It reloads the public keys after the cache lifetime IAM advertises (at most 5 minutes), or when a token names an unknown key.
+- After a failed key fetch, the next request can retry once the delay has elapsed from the start of the attempt. Delays double from 10 to 20 to 40 to 60 seconds, with up to 20% jitter bounded to 10–60 seconds. A successful fetch restores the 10-second minimum interval. Each fetch has a 2-second timeout.
 - When IAM is unreachable, cached keys are trusted for up to 1 hour. After that, protected routes answer 503 and public routes keep working.
 - A verified token proves who the caller is, not what they may do. Permission checks are a separate future feature.
 
