@@ -1,7 +1,7 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
-import com.vkplatform.iam.session.api.SigningKeyOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
+import com.vkplatform.iam.session.application.service.SigningKeyLifecycleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -18,10 +18,10 @@ import java.time.Clock;
 public final class SigningKeyRetirementJob {
     private static final Logger LOGGER = LoggerFactory.getLogger(SigningKeyRetirementJob.class);
 
-    private final SigningKeyOperations signingKeys;
+    private final SigningKeyLifecycleService signingKeys;
     private final Clock clock;
 
-    public SigningKeyRetirementJob(SigningKeyOperations signingKeys, Clock clock) {
+    public SigningKeyRetirementJob(SigningKeyLifecycleService signingKeys, Clock clock) {
         this.signingKeys = signingKeys;
         this.clock = clock;
     }
@@ -32,7 +32,7 @@ public final class SigningKeyRetirementJob {
     )
     void retireExpired() {
         String operationId = "scheduled-signing-key-retirement-" + clock.instant();
-        int retired = signingKeys.retireExpired(new OperatorContext(
+        int retired = signingKeys.pollExpired(new OperatorContext(
                 "iam-signing-key-scheduler",
                 operationId
         ));

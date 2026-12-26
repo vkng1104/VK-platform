@@ -1,6 +1,7 @@
 package com.vkplatform.iam.session.infrastructure.persistence.entity;
 
 import com.vkplatform.iam.platform.persistence.AbstractAssignedIdEntity;
+import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository.CompletedOperation;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -36,26 +37,14 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
     protected OperatorOperationEntity() {
     }
 
-    public OperatorOperationEntity(
-            String operationId,
-            String operationType,
-            String actorId,
-            String targetId,
-            String resultKeyId,
-            Integer resultCount,
-            Instant completedAt
-    ) {
-        this.operationId = operationId;
-        this.operationType = operationType;
-        this.actorId = actorId;
-        this.targetId = targetId;
-        this.resultKeyId = resultKeyId;
-        this.resultCount = resultCount;
-        this.completedAt = completedAt;
-    }
-
-    public String operationType() {
-        return operationType;
+    public OperatorOperationEntity(CompletedOperation operation) {
+        operationId = operation.operationId();
+        operationType = operation.operationType();
+        actorId = operation.actorId();
+        targetId = operation.targetId();
+        resultKeyId = operation.resultKeyId();
+        resultCount = operation.resultCount();
+        completedAt = operation.completedAt();
     }
 
     @Override
@@ -63,19 +52,9 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
         return operationId;
     }
 
-    public String actorId() {
-        return actorId;
-    }
-
-    public String targetId() {
-        return targetId;
-    }
-
-    public String resultKeyId() {
-        return resultKeyId;
-    }
-
-    public Integer resultCount() {
-        return resultCount;
+    public CompletedOperation toDomain() {
+        return new CompletedOperation(
+                operationId, operationType, actorId, targetId, resultKeyId, resultCount, completedAt
+        );
     }
 }

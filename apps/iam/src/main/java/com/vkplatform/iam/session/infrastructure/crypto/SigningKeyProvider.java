@@ -6,7 +6,7 @@ import com.nimbusds.jose.jwk.JWKSelector;
 import java.util.List;
 
 public interface SigningKeyProvider {
-    String activeSigningKeyId();
+    List<JWK> selectSigningKey(JWKSelector selector);
 
     List<JWK> selectPublishedKeys(JWKSelector selector);
 

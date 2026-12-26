@@ -1,7 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
 import com.vkplatform.iam.session.application.service.OAuthTokenLifecycleService;
-import com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -127,10 +126,9 @@ public class OAuthAuthorizationServerConfiguration {
     @Bean
     OAuth2TokenCustomizer<JwtEncodingContext> oauthTokenClaimsCustomizer(
             OAuthTokenLifecycleService tokenLifecycle,
-            OAuthAuthorizationProperties properties,
-            SigningKeyProvider signingKeys
+            OAuthAuthorizationProperties properties
     ) {
-        return new OAuthTokenClaimsCustomizer(tokenLifecycle, properties, signingKeys);
+        return new OAuthTokenClaimsCustomizer(tokenLifecycle, properties);
     }
 
 }

@@ -1,8 +1,10 @@
 package com.vkplatform.iam.session.infrastructure.crypto;
 
+import com.vkplatform.iam.session.application.port.out.SigningKeyProtector;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;

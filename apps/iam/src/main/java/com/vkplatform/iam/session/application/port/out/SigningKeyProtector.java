@@ -1,4 +1,4 @@
-package com.vkplatform.iam.session.infrastructure.crypto;
+package com.vkplatform.iam.session.application.port.out;
 
 public interface SigningKeyProtector {
     String currentProtectionKeyVersion();
