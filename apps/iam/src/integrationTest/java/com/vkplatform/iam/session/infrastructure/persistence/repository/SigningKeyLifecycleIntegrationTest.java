@@ -89,7 +89,7 @@ class SigningKeyLifecycleIntegrationTest {
     private SigningKeyOperations operations;
 
     @Autowired
-    private SigningKeyProvider store;
+    private SigningKeyProvider signingKeyProvider;
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
@@ -145,14 +145,14 @@ class SigningKeyLifecycleIntegrationTest {
 
     @Test
     void bootstrapsOnlyExplicitlyEncryptsThePrivateKeyAndReplaysFromTheLedger() {
-        assertThat(store.readiness().usable()).isFalse();
+        assertThat(signingKeyProvider.readiness().usable()).isFalse();
 
         SigningKeySummary first = operations.bootstrap(context("bootstrap-1"));
         SigningKeySummary retry = operations.bootstrap(context("bootstrap-1"));
 
         assertThat(first.id()).isEqualTo("bootstrap-key");
         assertThat(retry).isEqualTo(first);
-        assertThat(store.readiness().usable()).isTrue();
+        assertThat(signingKeyProvider.readiness().usable()).isTrue();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM iam_session.signing_keys",
                 Integer.class
@@ -198,7 +198,7 @@ class SigningKeyLifecycleIntegrationTest {
                 java.time.OffsetDateTime.class,
                 original.id()
         ).toInstant()).isEqualTo(deadline);
-        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(signingKeyProvider.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactlyInAnyOrder(original.id(), active.id());
 
@@ -215,7 +215,7 @@ class SigningKeyLifecycleIntegrationTest {
         SigningKeySummary retired = operations.compromise(original.id(), late);
         assertThat(retired.status()).isEqualTo("RETIRED");
         assertThat(operations.compromise(original.id(), late)).isEqualTo(retired);
-        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(signingKeyProvider.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
     }
@@ -233,7 +233,7 @@ class SigningKeyLifecycleIntegrationTest {
             repository.flush();
             // Another connection must see the complete pre-commit set in one statement.
             long before = statistics.getPrepareStatementCount();
-            var published = CompletableFuture.supplyAsync(() -> store.selectPublishedKeys(all))
+            var published = CompletableFuture.supplyAsync(() -> signingKeyProvider.selectPublishedKeys(all))
                     .orTimeout(5, TimeUnit.SECONDS).join();
             assertThat(statistics.getPrepareStatementCount() - before).isOne();
             assertThat(published).allMatch(key -> !key.isPrivate())
@@ -242,13 +242,13 @@ class SigningKeyLifecycleIntegrationTest {
             return replacement;
         });
 
-        assertThat(store.selectPublishedKeys(all)).extracting(key -> key.getKeyID())
+        assertThat(signingKeyProvider.selectPublishedKeys(all)).extracting(key -> key.getKeyID())
                 .containsExactlyInAnyOrder("bootstrap-key", first.id(), next.id());
         assertThat(operations.rotate(context("first"))).isEqualTo(first);
-        assertThat(store.selectSigningKey(all)).extracting(key -> key.getKeyID()).containsExactly(next.id());
+        assertThat(signingKeyProvider.selectSigningKey(all)).extracting(key -> key.getKeyID()).containsExactly(next.id());
         JWKSelector retiring = new JWKSelector(new JWKMatcher.Builder().keyID(first.id()).build());
-        assertThat(store.selectSigningKey(retiring)).isEmpty();
-        assertThat(store.selectPublishedKeys(retiring)).singleElement().matches(key -> !key.isPrivate());
+        assertThat(signingKeyProvider.selectSigningKey(retiring)).isEmpty();
+        assertThat(signingKeyProvider.selectPublishedKeys(retiring)).singleElement().matches(key -> !key.isPrivate());
     }
 
     @Test
@@ -271,7 +271,7 @@ class SigningKeyLifecycleIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM iam_session.signing_keys WHERE status = 'ACTIVE'
                 """, Integer.class)).isOne();
-        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(signingKeyProvider.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .doesNotContain(compromised.id())
                 .hasSize(1);
@@ -286,10 +286,10 @@ class SigningKeyLifecycleIntegrationTest {
                 WHERE id = ?
                 """, active.id());
 
-        assertThat(store.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
+        assertThat(signingKeyProvider.selectPublishedKeys(new JWKSelector(new JWKMatcher.Builder().build())))
                 .extracting(key -> key.getKeyID())
                 .containsExactly(active.id());
-        assertThat(store.readiness())
+        assertThat(signingKeyProvider.readiness())
                 .isEqualTo(new com.vkplatform.iam.session.infrastructure.crypto.SigningKeyProvider.Readiness(
                         false,
                         "active_signing_key_unusable"

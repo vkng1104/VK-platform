@@ -30,9 +30,9 @@ class SigningKeyLifecycleServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-29T04:00:00Z");
     private final SigningKeyOperationGuardRepository guard = mock(SigningKeyOperationGuardRepository.class);
     private final SigningKeyRepository keys = mock(SigningKeyRepository.class);
-    private final OperatorOperationRepository ledger = mock(OperatorOperationRepository.class);
+    private final OperatorOperationRepository completedOperations = mock(OperatorOperationRepository.class);
     private final SigningKeyLifecycleService service = new SigningKeyLifecycleService(
-            guard, keys, mock(SigningKeyEventRepository.class), ledger, mock(SigningKeyProtector.class),
+            guard, keys, mock(SigningKeyEventRepository.class), completedOperations, mock(SigningKeyProtector.class),
             mock(SigningKeyFactory.class), Duration.ofMinutes(6), Clock.fixed(NOW, ZoneOffset.UTC)
     );
 
@@ -41,22 +41,22 @@ class SigningKeyLifecycleServiceTest {
         assertThat(service.pollExpired(new OperatorContext("scheduler", "poll"))).isZero();
         assertThat(service.retireExpired(new OperatorContext("operator", "manual"))).isZero();
 
-        var order = inOrder(guard, ledger, keys);
+        var order = inOrder(guard, completedOperations, keys);
         order.verify(guard).lock((short) 1);
-        order.verify(ledger).find("poll");
+        order.verify(completedOperations).find("poll");
         order.verify(keys).lockExpired(SigningKeyStatus.RETIRING, NOW);
         order.verify(guard).lock((short) 1);
-        order.verify(ledger).find("manual");
+        order.verify(completedOperations).find("manual");
         order.verify(keys).lockExpired(SigningKeyStatus.RETIRING, NOW);
-        order.verify(ledger).record(new CompletedOperation(
+        order.verify(completedOperations).record(new CompletedOperation(
                 "manual", "retire-signing-keys", "operator", null, null, 0, NOW
         ));
-        verifyNoMoreInteractions(ledger);
+        verifyNoMoreInteractions(completedOperations);
     }
 
     @Test
     void neverRepeatsRotationWhenTheRecordedKeyIsMissing() {
-        when(ledger.find("op")).thenReturn(Optional.of(new CompletedOperation(
+        when(completedOperations.find("op")).thenReturn(Optional.of(new CompletedOperation(
                 "op", "rotate-signing-key", "operator", null, "missing", null, NOW
         )));
         assertThatThrownBy(() -> service.rotate(new OperatorContext("operator", "op")))
@@ -68,7 +68,7 @@ class SigningKeyLifecycleServiceTest {
 
     @Test
     void rejectsChangedActorOrTargetBeforeLoadingKeys() {
-        when(ledger.find("op")).thenReturn(Optional.of(new CompletedOperation(
+        when(completedOperations.find("op")).thenReturn(Optional.of(new CompletedOperation(
                 "op", "compromise-signing-key", "operator", "k1", null, null, NOW
         )));
         assertThatThrownBy(() -> service.compromise("k2", new OperatorContext("operator", "op")))
