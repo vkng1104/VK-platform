@@ -31,6 +31,12 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
     @Column(name = "result_count")
     private Integer resultCount;
 
+    @Column(name = "request_fingerprint")
+    private byte[] requestFingerprint;
+
+    @Column(name = "result_timestamp")
+    private Instant resultTimestamp;
+
     @Column(name = "completed_at", nullable = false)
     private Instant completedAt;
 
@@ -38,13 +44,39 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
     }
 
     public OperatorOperationEntity(CompletedOperation operation) {
-        operationId = operation.operationId();
-        operationType = operation.operationType();
-        actorId = operation.actorId();
-        targetId = operation.targetId();
-        resultKeyId = operation.resultKeyId();
-        resultCount = operation.resultCount();
-        completedAt = operation.completedAt();
+        this(
+                operation.operationId(),
+                operation.operationType(),
+                operation.actorId(),
+                operation.targetId(),
+                operation.resultKeyId(),
+                operation.resultCount(),
+                null,
+                null,
+                operation.completedAt()
+        );
+    }
+
+    public OperatorOperationEntity(
+            String operationId,
+            String operationType,
+            String actorId,
+            String targetId,
+            String resultKeyId,
+            Integer resultCount,
+            byte[] requestFingerprint,
+            Instant resultTimestamp,
+            Instant completedAt
+    ) {
+        this.operationId = operationId;
+        this.operationType = operationType;
+        this.actorId = actorId;
+        this.targetId = targetId;
+        this.resultKeyId = resultKeyId;
+        this.resultCount = resultCount;
+        this.requestFingerprint = requestFingerprint == null ? null : requestFingerprint.clone();
+        this.resultTimestamp = resultTimestamp;
+        this.completedAt = completedAt;
     }
 
     @Override
@@ -56,5 +88,33 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
         return new CompletedOperation(
                 operationId, operationType, actorId, targetId, resultKeyId, resultCount, completedAt
         );
+    }
+
+    public String operationType() {
+        return operationType;
+    }
+
+    public String actorId() {
+        return actorId;
+    }
+
+    public String targetId() {
+        return targetId;
+    }
+
+    public Integer resultCount() {
+        return resultCount;
+    }
+
+    public byte[] requestFingerprint() {
+        return requestFingerprint == null ? null : requestFingerprint.clone();
+    }
+
+    public Instant resultTimestamp() {
+        return resultTimestamp;
+    }
+
+    public Instant completedAt() {
+        return completedAt;
     }
 }
