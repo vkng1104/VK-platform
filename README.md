@@ -95,6 +95,8 @@ The Python service is reachable only on the Compose network and requires the sha
 
 Both backend services keep PostgreSQL credentials separate from their connection URLs. The Go resource API uses `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`; IAM uses the equivalent `IAM_DATABASE_*` variables. Local examples are defined in `.env.example`, while deployed passwords should come from the platform's secret store rather than a committed environment file.
 
+The Go API checks IAM access tokens itself and requires `IAM_OAUTH_ISSUER`, `IAM_OAUTH_AUDIENCE`, and `IAM_JWKS_URL` to start. It loads IAM's public keys on first use, so public routes work while IAM is down. `GET /api/v1/me` is the first route that needs a signed-in user.
+
 ## API documentation
 
 Each backend service serves its own OpenAPI 3.1 contract and Swagger UI:
