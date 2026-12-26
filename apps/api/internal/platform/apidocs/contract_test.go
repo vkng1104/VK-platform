@@ -11,6 +11,9 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+	"github.com/google/uuid"
+	"github.com/vkng1104/VK-platform/apps/api/internal/account"
+	"github.com/vkng1104/VK-platform/apps/api/internal/platform/auth"
 	"github.com/vkng1104/VK-platform/apps/api/internal/platform/httpserver"
 	"github.com/vkng1104/VK-platform/apps/api/internal/project"
 )
@@ -24,6 +27,8 @@ func TestHandlerResponsesConformToOpenAPIContract(t *testing.T) {
 		method     string
 		path       string
 		projects   *contractProjectService
+		token      string
+		verifier   contractVerifier
 		wantStatus int
 	}{
 		{name: "health success", method: http.MethodGet, path: "/healthz", wantStatus: http.StatusOK},
@@ -58,6 +63,22 @@ func TestHandlerResponsesConformToOpenAPIContract(t *testing.T) {
 			projects:   &contractProjectService{detailErr: project.ErrProjectNotFound},
 			wantStatus: http.StatusNotFound,
 		},
+		{
+			name: "account success", method: http.MethodGet, path: "/api/v1/me", token: "token",
+			verifier:   contractVerifier{user: auth.User{AccountID: uuid.New(), SessionID: uuid.New()}},
+			wantStatus: http.StatusOK,
+		},
+		{name: "account without a token", method: http.MethodGet, path: "/api/v1/me", wantStatus: http.StatusUnauthorized},
+		{
+			name: "account with an invalid token", method: http.MethodGet, path: "/api/v1/me", token: "token",
+			verifier:   contractVerifier{err: auth.ErrInvalidToken},
+			wantStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "account while keys are unavailable", method: http.MethodGet, path: "/api/v1/me", token: "token",
+			verifier:   contractVerifier{err: auth.ErrKeysUnavailable},
+			wantStatus: http.StatusServiceUnavailable,
+		},
 	}
 
 	for _, test := range tests {
@@ -69,8 +90,11 @@ func TestHandlerResponsesConformToOpenAPIContract(t *testing.T) {
 				projectService = &contractProjectService{}
 			}
 
-			handler := newContractHandler(t, projectService)
+			handler := newContractHandler(t, projectService, test.verifier)
 			request := httptest.NewRequest(test.method, test.path, nil)
+			if test.token != "" {
+				request.Header.Set("Authorization", "Bearer "+test.token)
+			}
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
 
@@ -82,7 +106,11 @@ func TestHandlerResponsesConformToOpenAPIContract(t *testing.T) {
 	}
 }
 
-func newContractHandler(t *testing.T, projectService project.ProjectService) http.Handler {
+func newContractHandler(
+	t *testing.T,
+	projectService project.ProjectService,
+	verifier auth.TokenVerifier,
+) http.Handler {
 	t.Helper()
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -91,7 +119,16 @@ func newContractHandler(t *testing.T, projectService project.ProjectService) htt
 		t.Fatalf("construct project handler: %v", err)
 	}
 
-	return httpserver.NewHandler(projectHandler)
+	authentication, err := auth.NewMiddleware(verifier, logger)
+	if err != nil {
+		t.Fatalf("construct authentication middleware: %v", err)
+	}
+	accountHandler, err := account.NewHandler(authentication, logger)
+	if err != nil {
+		t.Fatalf("construct account handler: %v", err)
+	}
+
+	return httpserver.NewHandler(projectHandler, accountHandler)
 }
 
 func validateContractResponse(t *testing.T, request *http.Request, response *httptest.ResponseRecorder) {
@@ -118,6 +155,15 @@ func validateContractResponse(t *testing.T, request *http.Request, response *htt
 	if err := openapi3filter.ValidateResponse(context.Background(), input); err != nil {
 		t.Fatalf("response does not match OpenAPI contract: %v; body = %s", err, response.Body.String())
 	}
+}
+
+type contractVerifier struct {
+	user auth.User
+	err  error
+}
+
+func (verifier contractVerifier) Verify(context.Context, string) (auth.User, error) {
+	return verifier.user, verifier.err
 }
 
 type contractProjectService struct {

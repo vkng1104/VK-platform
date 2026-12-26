@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vkng1104/VK-platform/apps/api/internal/account"
 	"github.com/vkng1104/VK-platform/apps/api/internal/airetrieval"
 	"github.com/vkng1104/VK-platform/apps/api/internal/platform/apidocs"
+	"github.com/vkng1104/VK-platform/apps/api/internal/platform/auth"
 	"github.com/vkng1104/VK-platform/apps/api/internal/platform/config"
 	"github.com/vkng1104/VK-platform/apps/api/internal/platform/database"
 	"github.com/vkng1104/VK-platform/apps/api/internal/platform/httpserver"
@@ -74,6 +76,31 @@ func main() {
 		slog.Error("construct project handler failed", "error", err)
 		os.Exit(1)
 	}
+
+	signingKeys, err := auth.NewKeyCache(configuration.Auth.JWKSURL, slog.Default())
+	if err != nil {
+		slog.Error("construct IAM signing key cache failed", "error", err)
+		os.Exit(1)
+	}
+	tokenVerifier, err := auth.NewVerifier(signingKeys, auth.VerifierSettings{
+		Issuer:   configuration.Auth.Issuer,
+		Audience: configuration.Auth.Audience,
+	})
+	if err != nil {
+		slog.Error("construct access token verifier failed", "error", err)
+		os.Exit(1)
+	}
+	authentication, err := auth.NewMiddleware(tokenVerifier, slog.Default())
+	if err != nil {
+		slog.Error("construct authentication middleware failed", "error", err)
+		os.Exit(1)
+	}
+	accountHandler, err := account.NewHandler(authentication, slog.Default())
+	if err != nil {
+		slog.Error("construct account handler failed", "error", err)
+		os.Exit(1)
+	}
+
 	var aiRuntime airetrieval.Runtime
 	if configuration.AI.Enabled {
 		aiRuntime, err = airetrieval.NewRuntimeClient(airetrieval.RuntimeClientSettings{
@@ -100,7 +127,7 @@ func main() {
 		slog.Error("construct AI retrieval handler failed", "error", err)
 		os.Exit(1)
 	}
-	registrars := []httpserver.RouteRegistrar{apidocs.NewHandler(), projectHandler, aiHandler}
+	registrars := []httpserver.RouteRegistrar{apidocs.NewHandler(), projectHandler, accountHandler, aiHandler}
 
 	server := &http.Server{
 		Addr:              configuration.Address,

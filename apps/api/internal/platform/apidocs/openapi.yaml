@@ -11,6 +11,8 @@ tags:
     description: Service-level operations.
   - name: Projects
     description: Published portfolio project operations.
+  - name: Account
+    description: The signed-in caller. Requires an IAM access token.
   - name: AI
     description: Bounded AI retrieval operations over published portfolio content.
 paths:
@@ -91,6 +93,33 @@ paths:
           $ref: "#/components/responses/ProjectNotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/me:
+    get:
+      operationId: getCurrentAccount
+      tags:
+        - Account
+      summary: Get the signed-in account
+      description: Returns only what the access token states. IAM keeps the email address out of tokens.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The account and session the access token belongs to.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/AuthenticationUnavailable"
   /api/v1/ai/retrievals:
     post:
       operationId: retrievePublishedContent
@@ -127,7 +156,25 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An RS256 access token issued by IAM for this API.
   headers:
+    BearerChallenge:
+      description: Tells the client that a bearer token is required, and whether the one it sent was rejected.
+      required: true
+      schema:
+        type: string
+      example: Bearer
+    NoStore:
+      description: The response is private to one user and must not be cached.
+      required: true
+      schema:
+        type: string
+        const: no-store
     RequestID:
       description: Server-generated identifier for correlating a request with API logs.
       required: true
@@ -136,6 +183,40 @@ components:
         pattern: ^[0-9a-f]{32}$
       example: 0a1b2c3d4e5f67890123456789abcdef
   responses:
+    Unauthenticated:
+      description: The access token is missing (`AUTHENTICATION_REQUIRED`), or invalid or expired (`INVALID_ACCESS_TOKEN`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PublicError"
+          example:
+            code: INVALID_ACCESS_TOKEN
+            message: The access token is invalid or expired.
+            request_id: 0a1b2c3d4e5f67890123456789abcdef
+            retryable: false
+    AuthenticationUnavailable:
+      description: IAM signing keys are unavailable, so the access token cannot be checked right now.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PublicError"
+          example:
+            code: AUTHENTICATION_UNAVAILABLE
+            message: Sign-in cannot be checked right now. Try again shortly.
+            request_id: 0a1b2c3d4e5f67890123456789abcdef
+            retryable: true
     InvalidAIQuery:
       description: The retrieval request or query bounds were invalid.
       headers:
@@ -252,6 +333,35 @@ components:
             request_id: 0a1b2c3d4e5f67890123456789abcdef
             retryable: true
   schemas:
+    Account:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - session_id
+        - authentication_methods
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        authentication_methods:
+          type: array
+          description: How the user signed in. `email_otp` is the only method today; more may be added.
+          items:
+            type: string
+          example:
+            - email_otp
+    AccountResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - account
+      properties:
+        account:
+          $ref: "#/components/schemas/Account"
     AIRetrievalRequest:
       type: object
       additionalProperties: false

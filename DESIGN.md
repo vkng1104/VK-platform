@@ -215,7 +215,22 @@ Next.js Server Component
   -> PostgreSQL project repository adapter
 ```
 
-The public API exposes only published projects. Administrative writes, authentication, and a CMS are separate future features. PostgreSQL is the single runtime source of truth; do not keep a second Markdown project catalog after migration.
+The public API exposes only published projects. Administrative writes and a CMS are separate future features. PostgreSQL is the single runtime source of truth; do not keep a second Markdown project catalog after migration.
+
+### Protected requests
+
+```text
+request with an IAM access token
+  -> auth.Middleware.RequireUser
+  -> auth.Verifier                 signature, issuer, audience, lifetime
+  -> auth.KeyCache                 IAM public keys, cached in memory
+  -> handler                       reads auth.UserFromContext
+```
+
+- Wrap each protected route with `RequireUser` where its handler registers it. Routes are public unless wrapped.
+- The API never calls IAM to check a request. It reloads the public keys after the cache lifetime IAM advertises (at most 5 minutes), or when a token names an unknown key.
+- When IAM is unreachable, cached keys are trusted for up to 1 hour. After that, protected routes answer 503 and public routes keep working.
+- A verified token proves who the caller is, not what they may do. Permission checks are a separate future feature.
 
 ## 7. AI Retrieval Runtime
 

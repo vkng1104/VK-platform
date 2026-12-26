@@ -23,12 +23,25 @@ var (
 	ErrMissingDatabaseURL      = errors.New("DATABASE_URL is required")
 	ErrMissingDatabaseUsername = errors.New("DATABASE_USERNAME is required")
 	ErrMissingDatabasePassword = errors.New("DATABASE_PASSWORD is required")
+	ErrInvalidAuthIssuer       = errors.New("IAM_OAUTH_ISSUER must be an absolute HTTP URL")
+	ErrMissingAuthAudience     = errors.New("IAM_OAUTH_AUDIENCE is required")
+	ErrInvalidAuthJWKSURL      = errors.New("IAM_JWKS_URL must be an absolute HTTP URL")
 	ErrInvalidAIEnabled        = errors.New("AI_ENABLED must be true or false")
 	ErrInvalidAIRuntimeBaseURL = errors.New("AI_RUNTIME_BASE_URL must be an absolute HTTP URL")
 	ErrMissingAIInternalToken  = errors.New("AI_INTERNAL_TOKEN is required when AI is enabled")
 	ErrInvalidAIRequestTimeout = errors.New("AI_REQUEST_TIMEOUT must be a positive Go duration")
 	ErrInvalidAIMaxConcurrent  = errors.New("AI_MAX_CONCURRENT_REQUESTS must be a positive integer")
 )
+
+// AuthSettings describes the IAM access tokens this API accepts.
+type AuthSettings struct {
+	// Issuer is only compared with the token's iss claim. The API never calls it.
+	Issuer   string
+	Audience string
+	// JWKSURL is where the API downloads IAM's public keys. In production, set it to IAM's
+	// internal network address, not the public issuer address.
+	JWKSURL string
+}
 
 type AISettings struct {
 	Enabled               bool
@@ -41,6 +54,7 @@ type AISettings struct {
 type Config struct {
 	Address  string
 	Database database.Settings
+	Auth     AuthSettings
 	AI       AISettings
 }
 
@@ -54,6 +68,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	authSettings, err := LoadAuth()
+	if err != nil {
+		return Config{}, err
+	}
 	aiSettings, err := LoadAI()
 	if err != nil {
 		return Config{}, err
@@ -62,8 +80,33 @@ func Load() (Config, error) {
 	return Config{
 		Address:  address,
 		Database: databaseSettings,
+		Auth:     authSettings,
 		AI:       aiSettings,
 	}, nil
+}
+
+func LoadAuth() (AuthSettings, error) {
+	issuer := strings.TrimSpace(os.Getenv("IAM_OAUTH_ISSUER"))
+	if !isAbsoluteHTTPURL(issuer) {
+		return AuthSettings{}, ErrInvalidAuthIssuer
+	}
+
+	audience := strings.TrimSpace(os.Getenv("IAM_OAUTH_AUDIENCE"))
+	if audience == "" {
+		return AuthSettings{}, ErrMissingAuthAudience
+	}
+
+	jwksURL := strings.TrimSpace(os.Getenv("IAM_JWKS_URL"))
+	if !isAbsoluteHTTPURL(jwksURL) {
+		return AuthSettings{}, ErrInvalidAuthJWKSURL
+	}
+
+	return AuthSettings{Issuer: issuer, Audience: audience, JWKSURL: jwksURL}, nil
+}
+
+func isAbsoluteHTTPURL(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
 func LoadAI() (AISettings, error) {
@@ -83,8 +126,7 @@ func LoadAI() (AISettings, error) {
 	if baseURL == "" {
 		baseURL = defaultAIRuntimeBaseURL
 	}
-	parsedURL, err := url.Parse(baseURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+	if !isAbsoluteHTTPURL(baseURL) {
 		return AISettings{}, ErrInvalidAIRuntimeBaseURL
 	}
 

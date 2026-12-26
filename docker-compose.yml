@@ -74,6 +74,9 @@ services:
       DATABASE_URL: postgres://postgres:5432/vk_platform?sslmode=disable
       DATABASE_USERNAME: vk_platform
       DATABASE_PASSWORD: vk_platform
+      IAM_OAUTH_ISSUER: ${IAM_OAUTH_ISSUER:-http://localhost:8081}
+      IAM_OAUTH_AUDIENCE: ${IAM_OAUTH_AUDIENCE:-vk-platform-api}
+      IAM_JWKS_URL: http://iam:8081/oauth2/jwks
       AI_ENABLED: ${AI_ENABLED:-false}
       AI_RUNTIME_BASE_URL: http://ai:8090
       AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
