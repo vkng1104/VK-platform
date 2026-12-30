@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -27,8 +28,9 @@ const (
 	keyMaximumAge = time.Hour
 	// keyReloadInterval stops made-up key IDs, or a very short advertised lifetime, from
 	// flooding IAM with requests.
-	keyReloadInterval = 10 * time.Second
-	keyFetchTimeout   = 2 * time.Second
+	keyReloadInterval    = 10 * time.Second
+	maximumReloadBackoff = time.Minute
+	keyFetchTimeout      = 2 * time.Second
 
 	maximumKeySetBytes = 64 << 10
 	minimumRSABits     = 2048
@@ -44,17 +46,19 @@ var (
 // KeyCache holds IAM's public signing keys. It loads them on first use, so the API can start
 // and serve public routes while IAM is down.
 type KeyCache struct {
-	url    string
-	client *http.Client
-	logger *slog.Logger
-	now    func() time.Time
+	url            string
+	client         *http.Client
+	logger         *slog.Logger
+	now            func() time.Time
+	randomDuration func(time.Duration) time.Duration
 
 	// The mutex is held during a fetch, so concurrent requests share one call to IAM.
-	mutex       sync.Mutex
-	keys        map[string]*rsa.PublicKey
-	loadedAt    time.Time
-	lifetime    time.Duration
-	attemptedAt time.Time
+	mutex        sync.Mutex
+	keys         map[string]*rsa.PublicKey
+	loadedAt     time.Time
+	lifetime     time.Duration
+	nextReloadAt time.Time
+	backoff      time.Duration
 }
 
 func NewKeyCache(url string, logger *slog.Logger) (*KeyCache, error) {
@@ -73,8 +77,9 @@ func NewKeyCache(url string, logger *slog.Logger) (*KeyCache, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		logger: logger,
-		now:    time.Now,
+		logger:         logger,
+		now:            time.Now,
+		randomDuration: rand.N[time.Duration],
 	}, nil
 }
 
@@ -90,7 +95,7 @@ func (cache *KeyCache) Key(ctx context.Context, id string) (*rsa.PublicKey, erro
 	}
 
 	reloaded := false
-	if now.Sub(cache.attemptedAt) >= keyReloadInterval {
+	if !now.Before(cache.nextReloadAt) {
 		reloaded = cache.reload(ctx, now)
 	}
 
@@ -108,18 +113,33 @@ func (cache *KeyCache) Key(ctx context.Context, id string) (*rsa.PublicKey, erro
 }
 
 func (cache *KeyCache) reload(ctx context.Context, now time.Time) bool {
-	cache.attemptedAt = now
-
 	keys, lifetime, err := cache.fetch(ctx)
 	if err != nil {
-		cache.logger.WarnContext(ctx, "load IAM signing keys failed", "error", err)
+		// Double the base delay, not the randomized delay. Sample once per failure
+		// so waiting requests cannot move the deadline.
+		cache.backoff = min(maximumReloadBackoff, max(keyReloadInterval, 2*cache.backoff))
+		delay := cache.jitteredReloadDelay()
+		cache.nextReloadAt = now.Add(delay)
+		cache.logger.WarnContext(ctx, "load IAM signing keys failed", "error", err, "reload_interval", delay)
 		return false
 	}
 
+	cache.backoff = 0
+	cache.nextReloadAt = now.Add(keyReloadInterval)
 	cache.keys = keys
 	cache.loadedAt = now
 	cache.lifetime = lifetime
 	return true
+}
+
+// Sample uniformly within the allowed part of the ±20% window. This keeps
+// replicas spread out even at the minimum and maximum delays.
+func (cache *KeyCache) jitteredReloadDelay() time.Duration {
+	base := cache.backoff
+	spread := base / 5
+	low := max(keyReloadInterval, base-spread)
+	high := min(maximumReloadBackoff, base+spread)
+	return low + cache.randomDuration(high-low+1)
 }
 
 func (cache *KeyCache) fetch(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error) {
