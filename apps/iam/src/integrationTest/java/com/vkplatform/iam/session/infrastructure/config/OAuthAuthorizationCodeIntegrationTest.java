@@ -443,6 +443,45 @@ class OAuthAuthorizationCodeIntegrationTest {
     }
 
     @Test
+    void refusesIntrospectionAndRevocationWithoutEndingTheSession() throws Exception {
+        MockHttpSession browser = exchangeGrant();
+        String usedRefresh = refreshTokenIn(exchangeCode(
+                authorizationCode(browser, BFF_REDIRECT, true)
+        ));
+        String activeRefresh = refreshTokenIn(refresh(usedRefresh)
+                .andExpect(status().isOk())
+                .andReturn());
+
+        for (String endpoint : List.of("/oauth2/introspect", "/oauth2/revoke")) {
+            for (String token : List.of(usedRefresh, activeRefresh)) {
+                mockMvc.perform(post(endpoint)
+                                .with(httpBasic(BFF_CLIENT_ID, BFF_SECRET))
+                                .contentType("application/x-www-form-urlencoded")
+                                .param("token", token))
+                        .andExpect(status().isForbidden());
+            }
+        }
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM iam_session.sessions WHERE account_id = ?",
+                String.class,
+                ACCOUNT_ID
+        )).isEqualTo("active");
+        refresh(activeRefresh).andExpect(status().isOk());
+    }
+
+    @Test
+    void leavesTheRefusedEndpointsOutOfTheServerMetadata() throws Exception {
+        mockMvc.perform(get("/.well-known/oauth-authorization-server"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token_endpoint").value("https://iam.example.test/oauth2/token"))
+                .andExpect(jsonPath("$.introspection_endpoint").doesNotExist())
+                .andExpect(jsonPath("$.introspection_endpoint_auth_methods_supported").doesNotExist())
+                .andExpect(jsonPath("$.revocation_endpoint").doesNotExist())
+                .andExpect(jsonPath("$.revocation_endpoint_auth_methods_supported").doesNotExist());
+    }
+
+    @Test
     void rejectsARefreshForAnInactiveAccountWithInvalidGrant() throws Exception {
         MockHttpSession browser = exchangeGrant();
         String code = authorizationCode(browser, BFF_REDIRECT, true);
@@ -871,6 +910,12 @@ class OAuthAuthorizationCodeIntegrationTest {
             }
             Thread.sleep(20);
         }
+    }
+
+    private String refreshTokenIn(MvcResult result) throws Exception {
+        return objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("refresh_token")
+                .asText();
     }
 
     private static MvcResult withStatus(List<MvcResult> results, int status) {

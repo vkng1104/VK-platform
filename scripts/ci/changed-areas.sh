@@ -36,7 +36,11 @@ while IFS= read -r path || [ -n "$path" ]; do
       ;;
     DESIGN.md|.cursor/*|.github/pull_request_template.md|apps/api/docs/*|apps/iam/docs/*|apps/web/docs/*)
       ;;
-    AGENTS.md|README.md|.agents/*|.env.example)
+    AGENTS.md|README.md|.agents/*)
+      setup=true
+      ;;
+    .env.example|scripts/*iam-*)
+      iam=true
       setup=true
       ;;
     apps/api/dbdiagram/*|apps/iam/dbdiagram/*|config/dbdiagram/*)

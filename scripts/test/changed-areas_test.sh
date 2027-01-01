@@ -51,6 +51,10 @@ assert_areas 'the query registry feeds persistence checks and their tests' \
 assert_areas 'persistence scripts feed persistence checks and their tests' \
   'scripts/check-persistence-boundaries.sh' \
   'persistence setup'
+assert_areas 'the IAM login test reads the setup script and the example settings' \
+  'scripts/iam-local-setup.sh
+.env.example' \
+  'iam setup'
 assert_areas 'other scripts run the setup tests' 'scripts/ci/changed-areas.sh' 'setup'
 assert_areas 'the Makefile runs everything' 'Makefile' "$all_areas"
 assert_areas 'Compose runs everything' 'docker-compose.yml' "$all_areas"
