@@ -233,6 +233,25 @@ request with an IAM access token
 - When IAM is unreachable, cached keys are trusted for up to 1 hour. After that, protected routes answer 503 and public routes keep working.
 - A verified token proves who the caller is, not what they may do. Permission checks are a separate future feature.
 
+### Signed-in pages
+
+The Next.js server signs in to IAM for the visitor and keeps the tokens in one encrypted cookie that page scripts cannot read.
+
+```text
+/sign-in
+  -> signIn server action          email code, then IAM's OAuth code flow
+  -> session cookie
+/account
+  -> session cookie                no session: go to /sign-in
+  -> /api/auth/refresh             when the access token expired or was refused, then back
+  -> GET /api/v1/me                with the access token
+```
+
+- Only `features/auth/session.server.ts` reads and writes the cookie. Never pass a token to a client component or write one to a log.
+- A page cannot set cookies, so it sends the browser to the refresh handler for new tokens. Add each new signed-in page to the handler's `returnPaths`.
+- IAM ends a session when its refresh token is used twice. `refreshSession` lets simultaneous requests share one call, but only within one process. Run a single web instance until sessions move to a shared store.
+- Do not show who is signed in from the root layout. Reading the cookie there would render every page on each request.
+
 ## 7. AI Retrieval Runtime
 
 The first AI use case is semantic retrieval over the published project catalog:

@@ -7,6 +7,8 @@ const navigation = [
   { href: "/labs/vector-search", label: "AI Lab" },
   { href: "/cv", label: "CV" },
   { href: "/status", label: "System status" },
+  // This page differs for each visitor, so there is nothing to load ahead of a click.
+  { href: "/account", label: "Account", prefetch: false },
 ];
 
 export function SiteHeader() {
@@ -26,6 +28,7 @@ export function SiteHeader() {
                 <Link
                   className="transition hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300"
                   href={item.href}
+                  prefetch={item.prefetch}
                 >
                   {item.label}
                 </Link>

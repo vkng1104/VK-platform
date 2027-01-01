@@ -8,6 +8,8 @@ import {
   type CvAccessActionState,
 } from "@/features/cv-access/actions";
 
+import { EmailCodeForm } from "./EmailCodeForm";
+
 const virusTotalUrl = "https://www.virustotal.com/gui/home/url";
 
 export interface CvAccessDialogProps {
@@ -23,59 +25,21 @@ export function CvAccessDialog({ cvUrl }: Readonly<CvAccessDialogProps>) {
     requestCvAccess,
     initialState(cvUrl),
   );
-  const [email, setEmail] = useState("");
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
-  const [now, setNow] = useState<number | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
-  const codeRef = useRef<HTMLInputElement>(null);
-  const linkRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!dialogRef.current?.open) {
-      return;
-    }
-
-    if (state.phase === "email") {
-      emailRef.current?.focus();
-    } else if (state.phase === "code") {
-      codeRef.current?.focus();
-    } else {
-      linkRef.current?.focus();
+    if (dialogRef.current?.open) {
+      inputRef.current?.focus();
     }
   }, [state]);
-
-  useEffect(() => {
-    if (state.phase !== "code") {
-      return;
-    }
-
-    const timeout = window.setTimeout(() => setNow(Date.now()), 0);
-    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => {
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-  }, [state]);
-
-  const resendSeconds =
-    state.phase === "code" && now !== null
-      ? Math.max(0, Math.ceil((Date.parse(state.resendAfter) - now) / 1_000))
-      : state.phase === "code"
-        ? 1
-        : 0;
 
   function openDialog() {
     dialogRef.current?.showModal();
-    if (state.phase === "email") {
-      emailRef.current?.focus();
-    } else if (state.phase === "code") {
-      codeRef.current?.focus();
-    } else {
-      linkRef.current?.focus();
-    }
+    inputRef.current?.focus();
   }
 
   function closeDialog() {
@@ -147,136 +111,16 @@ export function CvAccessDialog({ cvUrl }: Readonly<CvAccessDialogProps>) {
               "Email verification succeeded. You can copy or open the public Google Drive link below."}
           </p>
 
-          {state.phase === "email" && (
-            <form action={formAction} className="mt-7" noValidate>
-              <input name="intent" type="hidden" value="start" />
-              <label
-                className="block text-sm font-medium text-slate-200"
-                htmlFor="cv-access-email"
-              >
-                Email address
-              </label>
-              <input
-                aria-describedby={state.error ? "cv-access-error" : undefined}
-                aria-invalid={state.error ? true : undefined}
-                autoComplete="email"
-                className="mt-2 w-full rounded-2xl border border-white/15 bg-slate-950 px-4 py-3 text-white outline-none transition placeholder:text-slate-600 focus:border-sky-300 focus:ring-2 focus:ring-sky-300/20"
-                id="cv-access-email"
-                maxLength={254}
-                name="email"
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@example.com"
-                ref={emailRef}
-                required
-                type="email"
-                value={email}
-              />
-              {state.error && (
-                <p
-                  className="mt-3 text-sm text-rose-300"
-                  id="cv-access-error"
-                  role="alert"
-                >
-                  {state.error}
-                </p>
-              )}
-              <p className="mt-4 text-sm leading-6 text-slate-400">
-                Verification proves inbox control only. Your address is not
-                added to a contact list or stored as a profile.
-              </p>
-              <div className="mt-7 flex flex-wrap justify-end gap-3">
-                <button
-                  className="rounded-full border border-white/15 px-5 py-2.5 text-sm font-medium text-slate-200 transition hover:border-white/30 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
-                  onClick={closeDialog}
-                  type="button"
-                >
-                  Cancel
-                </button>
-                <button
-                  className="rounded-full bg-sky-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-wait disabled:opacity-60"
-                  disabled={pending}
-                  type="submit"
-                >
-                  {pending ? "Sending code…" : "Send code"}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {state.phase === "code" && (
-            <div className="mt-7">
-              <form action={formAction} noValidate>
-                <input name="intent" type="hidden" value="verify" />
-                <input
-                  name="challenge_id"
-                  type="hidden"
-                  value={state.challengeId}
-                />
-                <label
-                  className="block text-sm font-medium text-slate-200"
-                  htmlFor="cv-access-code"
-                >
-                  Verification code
-                </label>
-                <input
-                  aria-describedby={state.error ? "cv-access-error" : undefined}
-                  aria-invalid={state.error ? true : undefined}
-                  autoComplete="one-time-code"
-                  className="mt-2 w-full rounded-2xl border border-white/15 bg-slate-950 px-4 py-3 font-mono text-lg tracking-[0.3em] text-white outline-none transition placeholder:tracking-normal placeholder:text-slate-600 focus:border-sky-300 focus:ring-2 focus:ring-sky-300/20"
-                  id="cv-access-code"
-                  inputMode="numeric"
-                  maxLength={6}
-                  name="code"
-                  pattern="[0-9]{6}"
-                  placeholder="123456"
-                  ref={codeRef}
-                  required
-                  type="text"
-                />
-                {state.error && (
-                  <p
-                    className="mt-3 text-sm text-rose-300"
-                    id="cv-access-error"
-                    role="alert"
-                  >
-                    {state.error}
-                  </p>
-                )}
-                <button
-                  className="mt-6 w-full rounded-full bg-sky-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-wait disabled:opacity-60"
-                  disabled={pending}
-                  type="submit"
-                >
-                  {pending ? "Verifying…" : "Verify and show link"}
-                </button>
-              </form>
-
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
-                <form action={formAction}>
-                  <input name="intent" type="hidden" value="restart" />
-                  <button
-                    className="text-sm text-slate-400 underline decoration-white/20 underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
-                    disabled={pending}
-                    type="submit"
-                  >
-                    Use another email
-                  </button>
-                </form>
-                <form action={formAction}>
-                  <input name="intent" type="hidden" value="resend" />
-                  <input name="email" type="hidden" value={email} />
-                  <button
-                    className="text-sm text-sky-300 underline decoration-sky-300/30 underline-offset-4 hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:text-slate-600 disabled:no-underline"
-                    disabled={pending || resendSeconds > 0 || !email}
-                    type="submit"
-                  >
-                    {resendSeconds > 0
-                      ? `Resend in ${resendSeconds}s`
-                      : "Resend code"}
-                  </button>
-                </form>
-              </div>
-            </div>
+          {state.phase !== "verified" && (
+            <EmailCodeForm
+              action={formAction}
+              inputRef={inputRef}
+              note="Verification proves inbox control only. Your address is not added to a contact list or stored as a profile."
+              onCancel={closeDialog}
+              pending={pending}
+              state={state}
+              verifyLabel="Verify and show link"
+            />
           )}
 
           {state.phase === "verified" && (
@@ -293,7 +137,7 @@ export function CvAccessDialog({ cvUrl }: Readonly<CvAccessDialogProps>) {
                   id="cv-drive-link"
                   onFocus={(event) => event.currentTarget.select()}
                   readOnly
-                  ref={linkRef}
+                  ref={inputRef}
                   type="url"
                   value={state.cvUrl}
                 />

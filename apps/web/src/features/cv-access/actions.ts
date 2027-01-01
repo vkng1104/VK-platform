@@ -4,10 +4,14 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
-  EmailVerificationApiError,
-  startEmailVerification,
-  verifyEmailVerification,
-} from "./api.server";
+  codeStep,
+  readEmailCodeForm,
+  withError,
+  withIamError,
+  type EmailCodeState,
+} from "@/lib/email-code.server";
+
+import { startEmailVerification, verifyEmailVerification } from "./api.server";
 import { getCvDriveUrl } from "./cv-link.server";
 import {
   createCvAccessToken,
@@ -15,40 +19,16 @@ import {
   cvAccessDurationSeconds,
   isAccessSecretConfigured,
 } from "./session.server";
-import {
-  hasOnlyExpectedFormFields,
-  validateChallengeID,
-  validateEmailAddress,
-  validateVerificationCode,
-} from "./validation";
-
-interface EmailState {
-  phase: "email";
-  error?: string;
-  retryAfterSeconds?: number;
-}
-
-interface CodeState {
-  phase: "code";
-  challengeId: string;
-  maskedEmail: string;
-  expiresAt: string;
-  resendAfter: string;
-  error?: string;
-  retryAfterSeconds?: number;
-}
 
 interface VerifiedState {
   phase: "verified";
   cvUrl: string;
 }
 
-export type CvAccessActionState = EmailState | CodeState | VerifiedState;
+export type CvAccessActionState = EmailCodeState | VerifiedState;
 
 const unavailableMessage =
   "CV access is not available right now. Please try again later.";
-const invalidOrExpiredMessage =
-  "The verification code is invalid or expired. Request a new code and try again.";
 
 function accessConfiguration(): { cvUrl: string; secret: string } | null {
   const secret = process.env.CV_ACCESS_SECRET;
@@ -63,184 +43,54 @@ function accessConfiguration(): { cvUrl: string; secret: string } | null {
   }
 }
 
-function stateWithError(
-  previousState: CvAccessActionState,
-  error: string,
-  retryAfterSeconds?: number,
-): CvAccessActionState {
-  if (previousState.phase === "code") {
-    const retryAfter = retryAfterSeconds
-      ? new Date(Date.now() + retryAfterSeconds * 1_000).toISOString()
-      : previousState.resendAfter;
-    return {
-      ...previousState,
-      error,
-      retryAfterSeconds,
-      resendAfter:
-        Date.parse(retryAfter) > Date.parse(previousState.resendAfter)
-          ? retryAfter
-          : previousState.resendAfter,
-    };
-  }
-
-  return { phase: "email", error, retryAfterSeconds };
-}
-
-function rateLimitMessage(retryAfterSeconds?: number): string {
-  if (!retryAfterSeconds) {
-    return "Please wait before requesting another verification code.";
-  }
-
-  return `Please wait ${retryAfterSeconds} seconds before requesting another verification code.`;
-}
-
-function mapStartError(
-  previousState: CvAccessActionState,
-  error: unknown,
-): CvAccessActionState {
-  if (!(error instanceof EmailVerificationApiError)) {
-    return stateWithError(previousState, unavailableMessage);
-  }
-
-  switch (error.code) {
-    case "INVALID_EMAIL":
-      return stateWithError(previousState, "Enter a valid email address.");
-    case "EMAIL_VERIFICATION_RATE_LIMITED":
-      return stateWithError(
-        previousState,
-        rateLimitMessage(error.retryAfterSeconds),
-        error.retryAfterSeconds,
-      );
-    default:
-      return stateWithError(previousState, unavailableMessage);
-  }
-}
-
-function mapVerificationError(
-  previousState: CvAccessActionState,
-  error: unknown,
-): CvAccessActionState {
-  if (!(error instanceof EmailVerificationApiError)) {
-    return stateWithError(previousState, unavailableMessage);
-  }
-
-  switch (error.code) {
-    case "INVALID_CODE_FORMAT":
-      return stateWithError(
-        previousState,
-        "Enter the six-digit verification code.",
-      );
-    case "INVALID_VERIFICATION_ID":
-    case "INVALID_OR_EXPIRED_CODE":
-      return stateWithError(previousState, invalidOrExpiredMessage);
-    default:
-      return stateWithError(previousState, unavailableMessage);
-  }
-}
-
 export async function requestCvAccess(
   previousState: CvAccessActionState,
   formData: FormData,
 ): Promise<CvAccessActionState> {
-  const intent = formData.get("intent");
+  const state: EmailCodeState =
+    previousState.phase === "verified" ? { phase: "email" } : previousState;
 
-  if (intent === "restart") {
-    if (!hasOnlyExpectedFormFields(formData, ["intent"])) {
-      return stateWithError(previousState, "The request is invalid.");
-    }
+  const request = readEmailCodeForm(formData);
+  if (request.intent === "invalid") {
+    return withError(state, request.error);
+  }
+  if (request.intent === "restart") {
     return { phase: "email" };
   }
 
-  if (intent === "start" || intent === "resend") {
-    if (!hasOnlyExpectedFormFields(formData, ["intent", "email"])) {
-      return stateWithError(previousState, "Enter a valid email address.");
-    }
-
-    const email = validateEmailAddress(formData.get("email"));
-    if (!email.value) {
-      return stateWithError(
-        previousState,
-        email.error ?? "Enter a valid email address.",
-      );
-    }
-
-    if (!accessConfiguration()) {
-      return stateWithError(previousState, unavailableMessage);
-    }
-
-    try {
-      const verification = await startEmailVerification(email.value);
-      return {
-        phase: "code",
-        challengeId: verification.id,
-        maskedEmail: verification.maskedEmail,
-        expiresAt: verification.expiresAt,
-        resendAfter: verification.resendAfter,
-      };
-    } catch (error) {
-      return mapStartError(previousState, error);
-    }
+  const configuration = accessConfiguration();
+  if (!configuration) {
+    return withError(state, unavailableMessage);
   }
 
-  if (intent === "verify") {
-    if (
-      !hasOnlyExpectedFormFields(formData, [
-        "intent",
-        "challenge_id",
-        "code",
-      ])
-    ) {
-      return stateWithError(previousState, "The request is invalid.");
+  try {
+    if (request.intent === "start") {
+      return codeStep(await startEmailVerification(request.email));
     }
 
-    const challengeID = validateChallengeID(formData.get("challenge_id"));
-    if (!challengeID.value) {
-      return stateWithError(
-        previousState,
-        challengeID.error ?? invalidOrExpiredMessage,
-      );
+    const verification = await verifyEmailVerification(
+      request.challengeId,
+      request.code,
+    );
+    if (verification.id !== request.challengeId) {
+      return withError(state, unavailableMessage);
     }
-
-    const code = validateVerificationCode(formData.get("code"));
-    if (!code.value) {
-      return stateWithError(
-        previousState,
-        code.error ?? "Enter the six-digit verification code.",
-      );
-    }
-
-    const configuration = accessConfiguration();
-    if (!configuration) {
-      return stateWithError(previousState, unavailableMessage);
-    }
-
-    try {
-      const verification = await verifyEmailVerification(
-        challengeID.value,
-        code.value,
-      );
-      if (verification.id !== challengeID.value) {
-        return stateWithError(previousState, unavailableMessage);
-      }
-
-      const cookieStore = await cookies();
-      cookieStore.set({
-        name: cvAccessCookieName,
-        value: createCvAccessToken(configuration.secret),
-        httpOnly: true,
-        maxAge: cvAccessDurationSeconds,
-        path: "/cv",
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-      });
-
-      return { phase: "verified", cvUrl: configuration.cvUrl };
-    } catch (error) {
-      return mapVerificationError(previousState, error);
-    }
+  } catch (error) {
+    return withIamError(state, error, unavailableMessage);
   }
 
-  return stateWithError(previousState, "The request is invalid.");
+  const cookieStore = await cookies();
+  cookieStore.set({
+    name: cvAccessCookieName,
+    value: createCvAccessToken(configuration.secret),
+    httpOnly: true,
+    maxAge: cvAccessDurationSeconds,
+    path: "/cv",
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  });
+
+  return { phase: "verified", cvUrl: configuration.cvUrl };
 }
 
 export async function clearCvAccess(): Promise<void> {
