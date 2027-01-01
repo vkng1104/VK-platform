@@ -44,6 +44,12 @@ if grep -Fq 'npm run dev:web -- --hostname' docker-compose.yml; then
 fi
 grep -Fq 'IAM_BASE_URL: http://iam:8081' docker-compose.yml ||
   fail "the Compose web service does not target the IAM service"
+# `make iam-setup` adds only secrets to .env, so an older .env relies on these defaults.
+for setting in IAM_AUTHENTICATION_AUDIENCE IAM_BFF_CLIENT_ID IAM_OAUTH_BFF_REDIRECT_URI; do
+  default="$(sed -n "s/.*\${$setting:\(.*\)}.*/\1/p" apps/iam/src/main/resources/application.yml)"
+  grep -Fq "$setting: \${$setting:-$default}" docker-compose.yml ||
+    fail "the Compose web service and IAM have different defaults for $setting"
+done
 grep -Fq 'context: ./apps/iam' docker-compose.yml ||
   fail "the Compose IAM service is missing"
 grep -Fq 'context: ./apps/ai' docker-compose.yml ||

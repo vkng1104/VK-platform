@@ -65,4 +65,18 @@ describe("getJson", () => {
       }),
     );
   });
+
+  it("sends an access token only when it has one", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({}));
+
+    await getJson("/api/v1/projects", { baseUrl, fetcher });
+    await getJson("/api/v1/me", { accessToken: "token", baseUrl, fetcher });
+    await postJson("/path", {}, { accessToken: "token", baseUrl, fetcher });
+
+    expect(
+      fetcher.mock.calls.map(([, init]) =>
+        new Headers(init?.headers).get("authorization"),
+      ),
+    ).toEqual([null, "Bearer token", "Bearer token"]);
+  });
 });
