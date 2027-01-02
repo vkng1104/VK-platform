@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+const visitorHeaders = vi.hoisted(() => ({
+  authorization: "Basic credentials",
+  "x-visitor-address": "203.0.113.7",
+}));
+
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/visitor-address.server", () => ({
+  visitorHeaders: async () => visitorHeaders,
+}));
 
 import {
   cvVerificationPurpose,
@@ -44,6 +52,7 @@ describe("CV email verification API", () => {
     expect(options).toMatchObject({
       method: "POST",
       cache: "no-store",
+      headers: visitorHeaders,
       body: JSON.stringify({
         email: "reviewer@example.com",
         purpose: cvVerificationPurpose,

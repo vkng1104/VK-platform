@@ -147,7 +147,8 @@ class EmailVerificationControllerTest {
 
     @Test
     void mapsRateLimitsWithRetryAfter() throws Exception {
-        operations.startFailure = VerificationFailure.rateLimited(NOW.plusSeconds(45));
+        // Any part of a second counts as a whole one: retrying after 44 seconds would be too early.
+        operations.startFailure = VerificationFailure.rateLimited(NOW.plusSeconds(44).plusNanos(1));
 
         mockMvc.perform(post("/api/v1/email-verifications")
                         .contentType(MediaType.APPLICATION_JSON)

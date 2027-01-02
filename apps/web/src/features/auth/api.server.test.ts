@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const visitorHeaders = vi.hoisted(() => ({
+  authorization: "Basic credentials",
+  "x-visitor-address": "203.0.113.7",
+}));
+
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/visitor-address.server", () => ({
+  visitorHeaders: async () => visitorHeaders,
+}));
 
 import {
   createSession,
@@ -110,6 +118,7 @@ describe("IAM sign-in requests", () => {
     const [url, init] = fetcher.mock.calls[0];
     expect(url.toString()).toBe(`${baseUrl}/api/v1/authentication/challenges`);
     expect(init?.body).toBe('{"email":"reviewer@example.com"}');
+    expect(init?.headers).toMatchObject(visitorHeaders);
   });
 
   it("exchanges the code for a grant", async () => {
