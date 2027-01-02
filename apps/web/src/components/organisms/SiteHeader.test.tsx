@@ -14,4 +14,8 @@ describe("SiteHeader", () => {
     expect(markup).toContain(">CV<");
     expect(markup).toContain("AI Lab");
   });
+
+  it("links to the account page", () => {
+    expect(renderToStaticMarkup(<SiteHeader />)).toContain('href="/account"');
+  });
 });

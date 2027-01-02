@@ -29,15 +29,14 @@ vi.mock("./api.server", async (importOriginal) => {
   };
 });
 
+import { IamApiError } from "@/lib/iam-api.server";
+
 import {
   clearCvAccess,
   requestCvAccess,
   type CvAccessActionState,
 } from "./actions";
-import {
-  cvVerificationPurpose,
-  EmailVerificationApiError,
-} from "./api.server";
+import { cvVerificationPurpose } from "./api.server";
 import { cvAccessCookieName, cvAccessDurationSeconds } from "./session.server";
 
 const secret = "test-cv-access-secret-with-at-least-32-characters";
@@ -137,7 +136,7 @@ describe("CV access actions", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-07T01:10:00Z"));
     mocks.startEmailVerification.mockRejectedValue(
-      new EmailVerificationApiError({
+      new IamApiError({
         status: 429,
         code: "EMAIL_VERIFICATION_RATE_LIMITED",
         message: "internal upstream wording",
@@ -211,7 +210,7 @@ describe("CV access actions", () => {
 
   it("maps wrong, expired, and exhausted codes to one safe response", async () => {
     mocks.verifyEmailVerification.mockRejectedValue(
-      new EmailVerificationApiError({
+      new IamApiError({
         status: 422,
         code: "INVALID_OR_EXPIRED_CODE",
         message: "do not expose upstream detail",

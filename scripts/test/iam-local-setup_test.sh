@@ -58,8 +58,11 @@ service_secret="$(value IAM_SERVICE_CLIENT_SECRET)"
 [ "$(value LAST)" = 1 ] || fail "the unfinished last line was damaged"
 [ "$(value IAM_SIGNING_KEY_PROTECTION_VERSION)" = v1 ] || fail "the protection version is missing"
 protection_key="$(value IAM_SIGNING_KEY_PROTECTION_KEYS | sed -n 's/^v1=//p')"
-[ "$(printf '%s\n' "$protection_key" | openssl base64 -d | wc -c | tr -d ' ')" = 32 ] ||
-  fail "the protection key is not 32 bytes"
+session_key="$(value WEB_SESSION_KEY)"
+for key in "$protection_key" "$session_key"; do
+  [ "$(printf '%s\n' "$key" | openssl base64 -d | wc -c | tr -d ' ')" = 32 ] ||
+    fail "a generated encryption key is not 32 bytes"
+done
 assert_login false "login was turned on before the database was ready"
 
 cp "$env_file" "$test_directory/first-run"
@@ -87,7 +90,8 @@ public_key="$(cat "$test_directory/public")"
 [ "$(printf '%s' "$private_key" | openssl base64 -d -A | openssl pkey -inform DER -pubout -outform DER |
   openssl base64 -A)" = "$public_key" ] || fail "the signing key pair does not match"
 
-for secret in already-chosen-secret-of-32-chars "$service_secret" "$protection_key" "$private_key"; do
+for secret in already-chosen-secret-of-32-chars "$service_secret" "$protection_key" "$session_key" \
+  "$private_key"; do
   if grep -Fq -e "$secret" "$test_directory/output" "$test_directory/calls"; then
     fail "a secret was printed or passed as a command argument"
   fi

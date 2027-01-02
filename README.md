@@ -154,7 +154,9 @@ make iam-setup
 make dev
 ```
 
-`make iam-setup` adds the missing IAM secrets to `.env`, stores a signing key and the OAuth clients in IAM's database, and sets `IAM_SESSION_ENABLED` and `IAM_OAUTH_ENABLED` to `true`. Run it again after `make dev-reset`. If your shell loads `.env` by itself, reload it before `make dev`.
+Then sign in at `http://localhost:3000/sign-in`. `/account` shows the account ID that the Go API reads from your token.
+
+`make iam-setup` adds the missing login secrets to `.env`, stores a signing key and the OAuth clients in IAM's database, and sets `IAM_SESSION_ENABLED` and `IAM_OAUTH_ENABLED` to `true`. Run it again after `make dev-reset`. If your shell loads `.env` by itself, reload it before `make dev`.
 
 `docs/runbook.md` covers key rotation, leaked keys and client secrets.
 

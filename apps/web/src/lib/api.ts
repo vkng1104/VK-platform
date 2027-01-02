@@ -8,6 +8,8 @@ interface ErrorPayload {
 }
 
 export interface ApiRequestOptions {
+  /** Sent to routes that need a signed-in account. */
+  accessToken?: string;
   baseUrl?: string;
   fetcher?: Fetcher;
   timeoutMs?: number;
@@ -28,6 +30,7 @@ export class ApiError extends Error {
 export async function getJson<T>(
   path: string,
   {
+    accessToken,
     baseUrl = process.env.API_BASE_URL ?? defaultApiBaseUrl,
     fetcher = fetch,
     timeoutMs = 3000,
@@ -37,6 +40,7 @@ export async function getJson<T>(
     cache: "no-store",
     headers: {
       accept: "application/json",
+      ...authorization(accessToken),
     },
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -57,6 +61,7 @@ export async function postJson<TResponse, TBody>(
   path: string,
   body: TBody,
   {
+    accessToken,
     baseUrl = process.env.API_BASE_URL ?? defaultApiBaseUrl,
     fetcher = fetch,
     timeoutMs = 7000,
@@ -68,6 +73,7 @@ export async function postJson<TResponse, TBody>(
     headers: {
       accept: "application/json",
       "content-type": "application/json",
+      ...authorization(accessToken),
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
@@ -83,6 +89,10 @@ export async function postJson<TResponse, TBody>(
   }
 
   return (await response.json()) as TResponse;
+}
+
+function authorization(accessToken?: string): Record<string, string> {
+  return accessToken ? { authorization: `Bearer ${accessToken}` } : {};
 }
 
 async function readErrorPayload(response: Response): Promise<ErrorPayload> {

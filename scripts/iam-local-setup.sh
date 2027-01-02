@@ -11,7 +11,7 @@ set -eu
 # written below, so drop those.
 env_file="${COMPOSE_ENV_FILES:-.env}"
 unset IAM_SESSION_ENABLED IAM_OAUTH_ENABLED IAM_BFF_CLIENT_SECRET IAM_SERVICE_CLIENT_SECRET \
-  IAM_SIGNING_KEY_PROTECTION_KEYS IAM_SIGNING_KEY_PROTECTION_VERSION
+  IAM_SIGNING_KEY_PROTECTION_KEYS IAM_SIGNING_KEY_PROTECTION_VERSION WEB_SESSION_KEY
 
 operator_container="vk-platform-iam-operator-$$"
 
@@ -55,6 +55,7 @@ secrets() {
   add_secret IAM_SERVICE_CLIENT_SECRET "$(openssl rand -hex 32)"
   is_set IAM_SIGNING_KEY_PROTECTION_KEYS || set_value IAM_SIGNING_KEY_PROTECTION_VERSION v1
   add_secret IAM_SIGNING_KEY_PROTECTION_KEYS "v1=$(openssl rand -base64 32)"
+  add_secret WEB_SESSION_KEY "$(openssl rand -base64 32)"
 }
 
 run_operation() {

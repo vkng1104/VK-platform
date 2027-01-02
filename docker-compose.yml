@@ -227,6 +227,12 @@ services:
       IAM_BASE_URL: http://iam:8081
       CV_ACCESS_SECRET: ${CV_ACCESS_SECRET:-}
       CV_GOOGLE_DRIVE_URL: ${CV_GOOGLE_DRIVE_URL:-}
+      # Defaults match IAM's application.yml. Sign-in is off until `make iam-setup` adds both secrets.
+      IAM_AUTHENTICATION_AUDIENCE: ${IAM_AUTHENTICATION_AUDIENCE:-vk-platform-web}
+      IAM_BFF_CLIENT_ID: ${IAM_BFF_CLIENT_ID:-vk-platform-bff}
+      IAM_BFF_CLIENT_SECRET: ${IAM_BFF_CLIENT_SECRET:-}
+      IAM_OAUTH_BFF_REDIRECT_URI: ${IAM_OAUTH_BFF_REDIRECT_URI:-http://localhost:3000/api/auth/callback}
+      WEB_SESSION_KEY: ${WEB_SESSION_KEY:-}
     ports:
       - "${WEB_PORT:-3000}:3000"
     volumes:
