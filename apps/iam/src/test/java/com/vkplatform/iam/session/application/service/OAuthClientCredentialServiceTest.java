@@ -3,6 +3,7 @@ package com.vkplatform.iam.session.application.service;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.command.RotateOAuthClientSecret;
 import com.vkplatform.iam.session.api.result.OAuthClientSecretRotation;
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.OAuthClientEventRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientOperationGuardRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientRepository;
@@ -44,8 +45,9 @@ class OAuthClientCredentialServiceTest {
     private final OAuthClientRepository clients = mock(OAuthClientRepository.class);
     private final OAuthClientEventRepository events = mock(OAuthClientEventRepository.class);
     private final OperatorOperationRepository operations = mock(OperatorOperationRepository.class);
+    private final IamSecurityTelemetry telemetry = mock(IamSecurityTelemetry.class);
     private final OAuthClientCredentialService service = new OAuthClientCredentialService(
-            guard, clients, events, operations, raw -> "encoded:" + raw,
+            guard, clients, events, operations, raw -> "encoded:" + raw, telemetry,
             Clock.fixed(NOW.plusNanos(789), ZoneOffset.UTC)
     );
 
@@ -93,13 +95,19 @@ class OAuthClientCredentialServiceTest {
         when(operations.find("rotate")).thenReturn(Optional.of(recorded));
         var later = new OAuthClientCredentialService(
                 guard, clients, events, operations,
-                raw -> { throw new AssertionError("unexpected encoding"); },
+                raw -> { throw new AssertionError("unexpected encoding"); }, telemetry,
                 Clock.fixed(EXPIRES_AT.plusSeconds(1), ZoneOffset.UTC)
         );
 
         assertThat(later.rotateSecret(command)).isEqualTo(first);
         verify(clients).changeSecret(any(), any(), any());
         verify(operations).record(any());
+        verify(telemetry).recordAfterCommit(
+                IamSecurityTelemetry.Operation.OAUTH_CLIENT_SECRET_ROTATION, IamSecurityTelemetry.Outcome.SUCCESS, 0
+        );
+        verify(telemetry).record(
+                IamSecurityTelemetry.Operation.OAUTH_CLIENT_SECRET_ROTATION, IamSecurityTelemetry.Outcome.NOOP, 0
+        );
     }
 
     @Test

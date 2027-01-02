@@ -6,6 +6,7 @@ import com.nimbusds.jose.jwk.JWKSelector;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.SigningKeyProtector;
 import com.vkplatform.iam.session.application.service.SigningKeyLookupService;
 import com.vkplatform.iam.session.domain.SigningKey;
@@ -26,22 +27,30 @@ import java.util.List;
 public class PersistentSigningKeyProvider implements SigningKeyProvider {
     private final SigningKeyLookupService keys;
     private final SigningKeyProtector protector;
+    private final IamSecurityTelemetry telemetry;
     private volatile CachedSigningJwk cached;
 
-    public PersistentSigningKeyProvider(SigningKeyLookupService keys, SigningKeyProtector protector) {
+    public PersistentSigningKeyProvider(
+            SigningKeyLookupService keys,
+            SigningKeyProtector protector,
+            IamSecurityTelemetry telemetry
+    ) {
         this.keys = keys;
         this.protector = protector;
+        this.telemetry = telemetry;
     }
 
     @Override
     public List<JWK> selectSigningKey(JWKSelector selector) {
+        long startedAt = telemetry.start();
         SigningKey active = keys.active()
                 .orElseThrow(() -> new IllegalStateException("active signing key is missing"));
-        return selector.select(new JWKSet(signingJwk(active)));
+        return select(selector, new JWKSet(signingJwk(active)), startedAt);
     }
 
     @Override
     public List<JWK> selectPublishedKeys(JWKSelector selector) {
+        long startedAt = telemetry.start();
         List<JWK> published = keys.published()
                 .stream()
                 .<JWK>map(key -> publicJwk(key.id(), key.publicKeyX509()))
@@ -49,7 +58,7 @@ public class PersistentSigningKeyProvider implements SigningKeyProvider {
         if (published.isEmpty()) {
             throw new IllegalStateException("published signing keys are missing");
         }
-        return selector.select(new JWKSet(published));
+        return select(selector, new JWKSet(published), startedAt);
     }
 
     @Override
@@ -64,6 +73,16 @@ public class PersistentSigningKeyProvider implements SigningKeyProvider {
         } catch (RuntimeException exception) {
             return new Readiness(false, "active_signing_key_unusable");
         }
+    }
+
+    private List<JWK> select(JWKSelector selector, JWKSet keys, long startedAt) {
+        List<JWK> selected = selector.select(keys);
+        telemetry.record(
+                IamSecurityTelemetry.Operation.JWK_LOOKUP,
+                selected.isEmpty() ? IamSecurityTelemetry.Outcome.NOT_FOUND : IamSecurityTelemetry.Outcome.SUCCESS,
+                startedAt
+        );
+        return selected;
     }
 
     private static RSAKey publicJwk(String id, byte[] encoded) {

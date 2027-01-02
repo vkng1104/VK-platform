@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
+import com.vkplatform.iam.session.application.port.out.IamSecurityTelemetry;
 import com.vkplatform.iam.session.application.port.out.OAuthClientEventRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientOperationGuardRepository;
 import com.vkplatform.iam.session.application.port.out.OAuthClientRepository;
@@ -28,9 +29,12 @@ public class OAuthClientConfiguration {
             OAuthClientEventRepository events,
             OperatorOperationRepository operations,
             PasswordEncoder passwords,
+            IamSecurityTelemetry telemetry,
             Clock clock
     ) {
-        return new OAuthClientCredentialService(guard, clients, events, operations, passwords::encode, clock);
+        return new OAuthClientCredentialService(
+                guard, clients, events, operations, passwords::encode, telemetry, clock
+        );
     }
 
     @Bean
