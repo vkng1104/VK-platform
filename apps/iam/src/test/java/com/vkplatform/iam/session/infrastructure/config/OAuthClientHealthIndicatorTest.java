@@ -10,6 +10,23 @@ import static org.mockito.Mockito.when;
 
 class OAuthClientHealthIndicatorTest {
     @Test
+    void recommendsRecoveryForTheAffectedClient() {
+        OAuthClientReadiness clients = mock(OAuthClientReadiness.class);
+        OAuthClientHealthIndicator indicator = new OAuthClientHealthIndicator(clients);
+        when(clients.readiness()).thenReturn(
+                new OAuthClientReadiness.Readiness(false, "oauth_client_secret_expired", "service"),
+                new OAuthClientReadiness.Readiness(false, "oauth_client_secret_missing", "bff"),
+                new OAuthClientReadiness.Readiness(false, "oauth_client_state_unavailable")
+        );
+        assertThat(indicator.health().getDetails()).containsEntry("client_id", "service")
+                .containsEntry("action", "rotate_oauth_client_secret");
+        assertThat(indicator.health().getDetails()).containsEntry("client_id", "bff")
+                .containsEntry("action", "reconcile_with_bootstrap_credentials");
+        assertThat(indicator.health().getDetails()).containsEntry("action", "check_oauth_client_persistence")
+                .doesNotContainKey("client_id");
+    }
+
+    @Test
     void reportsReadinessWithoutLeakingCredentials() {
         OAuthClientReadiness readiness = mock(OAuthClientReadiness.class);
         OAuthClientHealthIndicator indicator = new OAuthClientHealthIndicator(readiness);

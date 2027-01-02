@@ -103,6 +103,24 @@ class JpaOAuthAuthorizationRepositoryIntegrationTest {
     }
 
     @Test
+    void databaseTiesUserGrantsToASessionAndServiceGrantsToNone() {
+        String insert = """
+                INSERT INTO iam_session.oauth_authorizations (
+                    id, registered_client_id, principal_name, session_id,
+                    authorization_grant_type, authorized_scopes, attributes_json
+                ) VALUES (?, 'bff:vk-platform-bff', 'principal', ?, ?, 'api.access', '{}')
+                """;
+
+        assertThatThrownBy(() -> jdbcTemplate.update(insert, "user-without-session", null, "authorization_code"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("oauth_authorizations_grant_session_check");
+        assertThatThrownBy(() -> jdbcTemplate.update(insert, "service-with-session", SESSION_ID, "client_credentials"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("oauth_authorizations_grant_session_check");
+        assertThat(jdbcTemplate.update(insert, "service", null, "client_credentials")).isOne();
+    }
+
+    @Test
     void invalidatesOneAuthorizationOnceAndIgnoresMissingOnes() {
         String target = insertAuthorization(SESSION_ID, null, null);
         String sibling = insertAuthorization(SESSION_ID, null, null);

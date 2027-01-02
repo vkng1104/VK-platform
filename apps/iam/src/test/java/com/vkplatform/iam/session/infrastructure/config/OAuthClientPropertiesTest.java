@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OAuthClientPropertiesTest {
@@ -16,6 +17,14 @@ class OAuthClientPropertiesTest {
 
         assertThat(properties.parsedServiceScopes())
                 .containsExactlyInAnyOrder("iam.authorization.check", "iam.relationship.write");
+    }
+
+    @Test
+    void limitsTheClientIdToLeaveRoomForItsRegistrationPrefix() {
+        assertThatCode(() -> properties("s".repeat(120), requiredScopes())).doesNotThrowAnyException();
+        assertThatThrownBy(() -> properties("s".repeat(121), requiredScopes()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("IAM_SERVICE_CLIENT_ID");
     }
 
     @Test
@@ -52,8 +61,12 @@ class OAuthClientPropertiesTest {
     }
 
     private static OAuthClientProperties properties(String scopes) {
+        return properties("vk-platform-service", scopes);
+    }
+
+    private static OAuthClientProperties properties(String clientId, String scopes) {
         return new OAuthClientProperties(
-                "vk-platform-service",
+                clientId,
                 "s".repeat(32),
                 "vk-platform-services",
                 scopes,

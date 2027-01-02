@@ -7,6 +7,12 @@ import com.vkplatform.iam.session.api.OAuthClientRegistrationOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.command.RotateOAuthClientSecret;
 import com.vkplatform.iam.session.api.result.OAuthClientSecretRotation;
+import com.vkplatform.iam.session.application.port.out.OAuthClientEventRepository;
+import com.vkplatform.iam.session.application.port.out.OAuthClientOperationGuardRepository;
+import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository;
+import com.vkplatform.iam.session.application.service.OAuthClientRegistrationService;
+import com.vkplatform.iam.session.application.service.OAuthClientRegistrationService.DesiredClient;
+import com.vkplatform.iam.session.domain.OAuthClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +30,8 @@ import org.springframework.security.oauth2.server.authorization.settings.ClientS
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -95,6 +103,18 @@ class JpaOAuthClientLifecycleIntegrationTest {
     private JpaRegisteredClientRepository clients;
 
     @Autowired
+    private OAuthClientOperationGuardRepository guard;
+
+    @Autowired
+    private OAuthClientEventRepository events;
+
+    @Autowired
+    private OperatorOperationRepository operations;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
@@ -117,7 +137,7 @@ class JpaOAuthClientLifecycleIntegrationTest {
     }
 
     @Test
-    void v11SchemaPersistsConstrainedClientsAndReconciliationIsReplaySafe() {
+    void schemaPersistsConstrainedClientsAndReconciliationIsReplaySafe() {
         assertThat(jdbcTemplate.queryForList("""
                 SELECT column_name
                 FROM information_schema.columns
@@ -167,6 +187,83 @@ class JpaOAuthClientLifecycleIntegrationTest {
                 FROM pg_constraint
                 WHERE conname = 'oauth_authorizations_registered_client_fk'
                 """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void reusesHistoricalBffRowAndDisablesObsoleteRegistrationsWithoutTouchingUnmanagedClients() {
+        jdbcTemplate.update("""
+                INSERT INTO iam_session.oauth_clients (
+                    id, client_id, client_id_issued_at, client_name, client_authentication_methods,
+                    authorization_grant_types, scopes, client_settings, token_settings, disabled_at
+                ) VALUES ('bff:vk-platform-bff', 'vk-platform-bff', now(), 'Historical registration',
+                          'disabled', 'disabled', 'disabled', '{}', '{}', now())
+                """);
+        assertThat(clients.findById("bff:" + BFF_CLIENT_ID)).isNull();
+        assertThat(clients.findByClientId(BFF_CLIENT_ID)).isNull();
+        assertThat(registrations.reconcile(context("restore"))).isEqualTo(2);
+        assertThat(passwordEncoder.matches(BFF_SECRET, clients.findByClientId(BFF_CLIENT_ID).getClientSecret()))
+                .isTrue();
+        for (String prefix : new String[]{"bff:", "custom:"}) {
+            clients.save(RegisteredClient.withId(prefix + "legacy")
+                    .clientId(prefix + "old").clientIdIssuedAt(NOW)
+                    .clientSecret(passwordEncoder.encode(BFF_SECRET))
+                    .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                    .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                    .redirectUri("https://web.example.test/old").scope("api.access").build());
+        }
+        assertThat(readiness.readiness().ready()).isFalse();
+        assertThat(registrations.reconcile(context("cleanup"))).isOne();
+        assertThat(registrations.reconcile(context("cleanup"))).isOne();
+        assertThat(registrations.reconcile(context("no-op"))).isZero();
+        assertThat(clients.findById("bff:legacy")).isNull();
+        assertThat(clients.findByClientId("bff:old")).isNull();
+        assertThat(clients.findById("custom:legacy")).isNotNull();
+        assertThat(readiness.readiness().ready()).isTrue();
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM iam_session.oauth_client_events
+                WHERE registered_client_id = 'bff:legacy' AND event_type = 'disabled'
+                """, Integer.class)).isOne();
+    }
+
+    @Test
+    void swapsClientIdsBetweenTheBffAndServiceInOneTransaction() {
+        registrations.reconcile(context("before-swap"));
+        OAuthClient.Profile bff = clients.findActive(BFF_CLIENT_ID).orElseThrow().profile();
+        OAuthClient.Profile service = clients.findActive(SERVICE_CLIENT_ID).orElseThrow().profile();
+        OAuthClientRegistrationService swapped = new OAuthClientRegistrationService(
+                guard, clients, events, operations, passwordEncoder::encode,
+                new DesiredClient("bff:", withClientId(bff, "bff:", SERVICE_CLIENT_ID), BFF_SECRET),
+                new DesiredClient("service:", withClientId(service, "service:", BFF_CLIENT_ID), SERVICE_SECRET),
+                clock
+        );
+
+        assertThat(new TransactionTemplate(transactionManager)
+                .<Integer>execute(status -> swapped.reconcile(context("swap")))).isEqualTo(4);
+
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT id FROM iam_session.oauth_clients WHERE disabled_at IS NULL
+                """, String.class)).containsExactlyInAnyOrder(
+                "bff:" + SERVICE_CLIENT_ID, "service:" + BFF_CLIENT_ID);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT id FROM iam_session.oauth_clients
+                WHERE disabled_at IS NOT NULL AND client_secret IS NULL
+                """, String.class)).containsExactlyInAnyOrder(
+                "bff:" + BFF_CLIENT_ID, "service:" + SERVICE_CLIENT_ID);
+    }
+
+    @Test
+    void expiredSecretNeedsRotationAndCannotBeRestoredByReconciliation() {
+        registrations.reconcile(context("initial"));
+        credentials.rotateSecret(new RotateOAuthClientSecret(
+                SERVICE_CLIENT_ID, "a".repeat(72), NOW.plusSeconds(60), context("rotate")));
+        clock.set(NOW.plusSeconds(60));
+
+        assertThat(registrations.reconcile(context("recheck"))).isZero();
+        assertThat(readiness.readiness()).isEqualTo(new OAuthClientReadiness.Readiness(
+                false, "oauth_client_secret_expired", SERVICE_CLIENT_ID));
+        credentials.rotateSecret(new RotateOAuthClientSecret(
+                SERVICE_CLIENT_ID, "b".repeat(72), null, context("recover")));
+        assertThat(readiness.readiness().ready()).isTrue();
     }
 
     @Test
@@ -279,6 +376,14 @@ class JpaOAuthClientLifecycleIntegrationTest {
                 .isEqualTo("kept");
         assertThat(loaded.getTokenSettings().<String>getSetting("custom-token-setting"))
                 .isEqualTo("kept");
+    }
+
+    private static OAuthClient.Profile withClientId(OAuthClient.Profile profile, String prefix, String clientId) {
+        return new OAuthClient.Profile(
+                prefix + clientId, clientId, profile.name(), profile.methods(), profile.grants(),
+                profile.redirects(), profile.logoutRedirects(), profile.scopes(),
+                profile.clientSettings(), profile.tokenSettings()
+        );
     }
 
     private static OperatorContext context(String operationId) {

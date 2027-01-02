@@ -74,23 +74,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "iam.email.provider=disabled",
         "iam.email.cleanup-enabled=false",
         "iam.oauth.enabled=true",
-        "iam.session.bff-client-id=vk-platform-bff",
         "iam.session.bff-origin=https://web.example.test",
         "iam.session.bff-client-secret=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "iam.oauth.authorization.issuer=https://iam.example.test",
         "iam.oauth.authorization.audience=vk-platform-api",
         "iam.oauth.authorization.login-uri=https://web.example.test/sign-in",
         "iam.oauth.authorization.bff-redirect-uri=https://web.example.test/api/auth/callback",
-        "iam.oauth.clients.service-client-id=vk-platform-service",
         "iam.oauth.clients.service-bootstrap-secret=ssssssssssssssssssssssssssssssss",
         "iam.oauth.clients.service-audience=vk-platform-services"
 })
 @AutoConfigureMockMvc
 @Import(OAuthAuthorizationCodeIntegrationTest.TestBeans.class)
 class OAuthAuthorizationCodeIntegrationTest {
-    private static final String BFF_CLIENT_ID = "vk-platform-bff";
+    // Exercise the maximum external ID through registration, events and authorization storage.
+    private static final String BFF_CLIENT_ID = "b".repeat(120);
     private static final String BFF_SECRET = "b".repeat(32);
-    private static final String SERVICE_CLIENT_ID = "vk-platform-service";
+    private static final String SERVICE_CLIENT_ID = "s".repeat(120);
     private static final String SERVICE_SECRET = "s".repeat(32);
     private static final String BFF_REDIRECT = "https://web.example.test/api/auth/callback";
     private static final String VERIFIER = "v".repeat(64);
@@ -101,6 +100,8 @@ class OAuthAuthorizationCodeIntegrationTest {
 
     @DynamicPropertySource
     static void signingProperties(DynamicPropertyRegistry properties) {
+        properties.add("iam.session.bff-client-id", () -> BFF_CLIENT_ID);
+        properties.add("iam.oauth.clients.service-client-id", () -> SERVICE_CLIENT_ID);
         properties.add("iam.oauth.signing-key-id", () -> "oauth-integration-key");
         properties.add("iam.oauth.signing-private-key-pkcs8-base64", () -> encoded(
                 SIGNING_PAIR.getPrivate().getEncoded()
@@ -215,6 +216,54 @@ class OAuthAuthorizationCodeIntegrationTest {
         serviceToken("x".repeat(32), serviceScopes())
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("invalid_client"));
+    }
+
+    @Test
+    void requiresAnExplicitNonemptyServiceScope() throws Exception {
+        for (String scope : new String[]{null, "", "   "}) {
+            var request = post("/oauth2/token")
+                    .with(httpBasic(SERVICE_CLIENT_ID, SERVICE_SECRET))
+                    .contentType("application/x-www-form-urlencoded")
+                    .param("grant_type", "client_credentials");
+            if (scope != null) {
+                request.param("scope", scope);
+            }
+            mockMvc.perform(request)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").value("invalid_scope"));
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM iam_session.oauth_authorizations", Integer.class
+        )).isZero();
+        serviceToken(SERVICE_SECRET, "iam.authorization.check")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scope").value("iam.authorization.check"));
+    }
+
+    @Test
+    void reconciliationStopsAuthenticationForAnObsoleteServiceClient() throws Exception {
+        jdbcTemplate.update("""
+                INSERT INTO iam_session.oauth_clients (
+                    id, client_id, client_id_issued_at, client_secret, client_name,
+                    client_authentication_methods, authorization_grant_types, scopes, client_settings, token_settings
+                )
+                SELECT 'service:previous', 'previous', client_id_issued_at, client_secret, client_name,
+                       client_authentication_methods, authorization_grant_types, scopes, client_settings, token_settings
+                FROM iam_session.oauth_clients WHERE client_id = ?
+                """, SERVICE_CLIENT_ID);
+        serviceTokenFor("previous", SERVICE_SECRET, serviceScopes()).andExpect(status().isOk());
+
+        assertThat(clientRegistrations.reconcile(new OperatorContext("operator", "remove-old"))).isOne();
+
+        serviceTokenFor("previous", SERVICE_SECRET, serviceScopes())
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("invalid_client"));
+        serviceToken(SERVICE_SECRET, serviceScopes()).andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM iam_session.oauth_authorizations a
+                JOIN iam_session.oauth_clients c ON c.id = a.registered_client_id
+                WHERE c.id = 'service:previous' AND c.disabled_at IS NOT NULL AND c.client_secret IS NULL
+                """, Integer.class)).isOne();
     }
 
     @Test
@@ -751,8 +800,14 @@ class OAuthAuthorizationCodeIntegrationTest {
             String secret,
             String scopes
     ) throws Exception {
+        return serviceTokenFor(SERVICE_CLIENT_ID, secret, scopes);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions serviceTokenFor(
+            String clientId, String secret, String scopes
+    ) throws Exception {
         return mockMvc.perform(post("/oauth2/token")
-                .with(httpBasic(SERVICE_CLIENT_ID, secret))
+                .with(httpBasic(clientId, secret))
                 .contentType("application/x-www-form-urlencoded")
                 .param("grant_type", "client_credentials")
                 .param("scope", scopes));
