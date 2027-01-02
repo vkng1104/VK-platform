@@ -11,6 +11,10 @@ public interface EmailVerificationChallengeRepository {
     /** Locks the challenge row until the caller's transaction ends. */
     Optional<VerificationChallenge> findLockedById(UUID id);
 
+    /**
+     * @throws ActiveChallengeExistsException when the email already has an active challenge of this
+     *         purpose. The transaction can only roll back then.
+     */
     void create(VerificationChallenge challenge);
 
     /**

@@ -29,9 +29,6 @@ public class EmailVerificationChallengeEntity extends AbstractAssignedIdEntity<U
     @Column(name = "email_fingerprint", nullable = false)
     private byte[] emailFingerprint;
 
-    @Column(name = "requester_fingerprint")
-    private byte[] requesterFingerprint;
-
     @Column(name = "otp_digest", nullable = false)
     private byte[] otpDigest;
 
@@ -71,7 +68,6 @@ public class EmailVerificationChallengeEntity extends AbstractAssignedIdEntity<U
         this.id = challenge.id();
         this.purpose = challenge.purpose();
         this.emailFingerprint = challenge.emailFingerprint();
-        this.requesterFingerprint = challenge.requesterFingerprint();
         this.otpDigest = challenge.otpDigest();
         this.attemptCount = (short) challenge.attemptCount();
         this.maxAttempts = (short) challenge.maxAttempts();
@@ -89,7 +85,6 @@ public class EmailVerificationChallengeEntity extends AbstractAssignedIdEntity<U
                 id,
                 purpose,
                 emailFingerprint,
-                requesterFingerprint,
                 otpDigest,
                 attemptCount,
                 maxAttempts,

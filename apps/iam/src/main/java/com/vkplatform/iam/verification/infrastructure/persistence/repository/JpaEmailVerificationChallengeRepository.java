@@ -1,5 +1,6 @@
 package com.vkplatform.iam.verification.infrastructure.persistence.repository;
 
+import com.vkplatform.iam.verification.application.port.out.ActiveChallengeExistsException;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
 import com.vkplatform.iam.verification.domain.VerificationChallenge;
 import com.vkplatform.iam.verification.domain.VerificationPurpose;
@@ -7,6 +8,8 @@ import com.vkplatform.iam.verification.infrastructure.persistence.entity.EmailVe
 import com.vkplatform.iam.verification.infrastructure.persistence.entity.EmailVerificationChallengeEntity_;
 import com.vkplatform.iam.verification.infrastructure.persistence.specification.EmailVerificationChallengeSpecifications;
 import com.vkplatform.iam.verification.infrastructure.persistence.specification.EmailVerificationChallengeUpdates;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +26,8 @@ public class JpaEmailVerificationChallengeRepository implements EmailVerificatio
             Sort.Order.asc(EmailVerificationChallengeEntity_.ID)
     );
 
+    private static final String ONE_ACTIVE_CHALLENGE = "email_verification_challenges_active_uidx";
+
     private final SpringDataEmailVerificationChallengeRepository challenges;
 
     JpaEmailVerificationChallengeRepository(SpringDataEmailVerificationChallengeRepository challenges) {
@@ -38,7 +43,15 @@ public class JpaEmailVerificationChallengeRepository implements EmailVerificatio
     @Override
     @Transactional
     public void create(VerificationChallenge challenge) {
-        challenges.save(new EmailVerificationChallengeEntity(challenge));
+        try {
+            challenges.saveAndFlush(new EmailVerificationChallengeEntity(challenge));
+        } catch (DataIntegrityViolationException exception) {
+            if (exception.getCause() instanceof ConstraintViolationException violation
+                    && ONE_ACTIVE_CHALLENGE.equals(violation.getConstraintName())) {
+                throw new ActiveChallengeExistsException(exception);
+            }
+            throw exception;
+        }
     }
 
     @Override

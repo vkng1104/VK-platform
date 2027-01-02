@@ -6,8 +6,8 @@ import com.vkplatform.iam.verification.api.command.StartSignInEmailVerification;
 import com.vkplatform.iam.verification.api.command.VerifyEmailCode;
 import com.vkplatform.iam.verification.api.result.EmailVerified;
 import com.vkplatform.iam.verification.api.result.VerificationChallengeStarted;
+import com.vkplatform.iam.verification.application.port.out.ActiveChallengeExistsException;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
@@ -34,9 +34,9 @@ import java.util.regex.Pattern;
  *
  * <p>Transactions are explicit because each use case needs a boundary narrower than the method.
  * A start passes the rate limits before it opens one, so a refused start costs the database
- * nothing. It then registers its challenge in a transaction that takes the operation guard first,
- * and sends the email and records the delivery outcome outside it, so the guard is never held
- * while the email provider is called. A verification validates its input before it opens a transaction
+ * nothing. It then registers its challenge in a transaction, and sends the email and records the
+ * delivery outcome outside it, so no row stays locked while the email provider is called. A
+ * verification validates its input before it opens a transaction
  * and reports a wrong code only after that transaction ends, so the failed attempt stays recorded.
  * Both join a transaction the caller already has.
  */
@@ -46,7 +46,6 @@ public final class EmailVerificationService implements EmailVerificationOperatio
     );
 
     private final EmailVerificationChallengeRepository challenges;
-    private final EmailVerificationOperationGuardRepository operationGuards;
     private final VerificationStartRateLimiter rateLimiter;
     private final TransactionOperations transactions;
     private final VerificationEmailSender sender;
@@ -57,7 +56,6 @@ public final class EmailVerificationService implements EmailVerificationOperatio
 
     public EmailVerificationService(
             EmailVerificationChallengeRepository challenges,
-            EmailVerificationOperationGuardRepository operationGuards,
             VerificationStartRateLimiter rateLimiter,
             TransactionOperations transactions,
             VerificationEmailSender sender,
@@ -67,7 +65,6 @@ public final class EmailVerificationService implements EmailVerificationOperatio
             VerificationPolicy policy
     ) {
         this.challenges = Objects.requireNonNull(challenges);
-        this.operationGuards = Objects.requireNonNull(operationGuards);
         this.rateLimiter = Objects.requireNonNull(rateLimiter);
         this.transactions = Objects.requireNonNull(transactions);
         this.sender = Objects.requireNonNull(sender);
@@ -117,7 +114,6 @@ public final class EmailVerificationService implements EmailVerificationOperatio
                 id,
                 purpose,
                 emailFingerprint,
-                requesterFingerprint,
                 hasher.codeDigest(id, purpose, code),
                 policy.maxAttempts(),
                 expiresAt,
@@ -142,13 +138,16 @@ public final class EmailVerificationService implements EmailVerificationOperatio
     }
 
     /**
-     * Makes this the email's only active challenge of its purpose. The operation guard stops two
-     * starts from both leaving one active.
+     * Makes this the email's only active challenge of its purpose. Of two simultaneous starts the
+     * database accepts one. The limits normally refuse the other, but not if Redis lost its data.
      */
     private void createPending(VerificationChallenge challenge) {
-        operationGuards.lock();
         challenges.invalidateActive(challenge.emailFingerprint(), challenge.purpose(), challenge.createdAt());
-        challenges.create(challenge);
+        try {
+            challenges.create(challenge);
+        } catch (ActiveChallengeExistsException exception) {
+            throw VerificationFailure.rateLimited(challenge.resendNotBefore());
+        }
     }
 
     @Override

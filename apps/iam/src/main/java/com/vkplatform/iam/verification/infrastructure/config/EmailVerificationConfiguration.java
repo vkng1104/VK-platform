@@ -2,7 +2,6 @@ package com.vkplatform.iam.verification.infrastructure.config;
 
 import com.vkplatform.iam.verification.api.EmailVerificationOperations;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
@@ -81,25 +80,18 @@ public class EmailVerificationConfiguration {
     @Bean
     EmailVerificationCleanupService emailVerificationCleanupService(
             EmailVerificationChallengeRepository challenges,
-            EmailVerificationOperationGuardRepository operationGuards,
-            PlatformTransactionManager transactionManager,
             Clock clock,
-            EmailVerificationProperties properties,
-            VerificationPolicy policy
+            EmailVerificationProperties properties
     ) {
         Duration retention = properties.cleanupRetention();
-        if (retention == null || retention.compareTo(policy.totalLimit().window()) < 0) {
-            throw new IllegalStateException(
-                    "EMAIL_VERIFICATION_RETENTION must be at least " + policy.totalLimit().window()
-            );
+        if (retention == null || !retention.isPositive()) {
+            throw new IllegalStateException("EMAIL_VERIFICATION_RETENTION must be positive");
         }
         if (properties.cleanupBatchSize() <= 0) {
             throw new IllegalStateException("EMAIL_VERIFICATION_CLEANUP_BATCH_SIZE must be positive");
         }
         return new EmailVerificationCleanupService(
                 challenges,
-                operationGuards,
-                new TransactionTemplate(transactionManager),
                 clock,
                 retention,
                 properties.cleanupBatchSize()
@@ -110,7 +102,6 @@ public class EmailVerificationConfiguration {
     @ConditionalOnProperty(name = "iam.email.provider", havingValue = "gmail")
     EmailVerificationOperations emailVerificationOperations(
             EmailVerificationChallengeRepository challenges,
-            EmailVerificationOperationGuardRepository operationGuards,
             VerificationStartRateLimiter rateLimiter,
             PlatformTransactionManager transactionManager,
             VerificationEmailSender sender,
@@ -121,7 +112,6 @@ public class EmailVerificationConfiguration {
     ) {
         return new EmailVerificationService(
                 challenges,
-                operationGuards,
                 rateLimiter,
                 new TransactionTemplate(transactionManager),
                 sender,

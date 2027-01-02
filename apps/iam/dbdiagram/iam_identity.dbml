@@ -28,7 +28,6 @@ Table iam_identity.email_verification_challenges {
   id uuid [pk]
   purpose text [not null]
   email_fingerprint bytea [not null]
-  requester_fingerprint bytea
   otp_digest bytea [not null]
   attempt_count smallint [not null, default: 0]
   max_attempts smallint [not null]
@@ -41,12 +40,10 @@ Table iam_identity.email_verification_challenges {
   created_at timestamptz [not null]
 
   Indexes {
-    created_at [name: 'email_verification_challenges_created_idx']
-    (email_fingerprint, `created_at DESC`) [name: 'email_verification_challenges_email_created_idx']
+    (email_fingerprint, purpose) [unique, name: 'email_verification_challenges_active_uidx', note: 'WHERE ((verified_at IS NULL) AND (invalidated_at IS NULL))']
     expires_at [name: 'email_verification_challenges_expires_idx']
     created_at [name: 'email_verification_challenges_failed_created_idx', note: 'WHERE (delivery_status = \'failed\'::text)']
     invalidated_at [name: 'email_verification_challenges_invalidated_idx', note: 'WHERE (invalidated_at IS NOT NULL)']
-    (requester_fingerprint, `created_at DESC`) [name: 'email_verification_challenges_requester_created_idx', note: 'WHERE (requester_fingerprint IS NOT NULL)']
     verified_at [name: 'email_verification_challenges_verified_idx', note: 'WHERE (verified_at IS NOT NULL)']
   }
 
@@ -59,20 +56,10 @@ Table iam_identity.email_verification_challenges {
     - email_verification_challenges_max_attempts_check: CHECK (max_attempts > 0)
     - email_verification_challenges_otp_digest_check: CHECK (octet_length(otp_digest) = 32)
     - email_verification_challenges_purpose_check: CHECK (purpose = ANY (ARRAY['restricted_resource_access'::text, 'sign_in'::text]))
-    - email_verification_challenges_requester_fingerprint_check: CHECK (requester_fingerprint IS NULL OR octet_length(requester_fingerprint) = 32)
     - email_verification_challenges_resend_check: CHECK (resend_not_before > created_at)
     - email_verification_challenges_sent_state_check: CHECK (delivery_status = 'pending'::text AND sent_at IS NULL OR delivery_status = 'sent'::text AND sent_at IS NOT NULL OR delivery_status = 'failed'::text)
     - email_verification_challenges_timeline_check: CHECK ((sent_at IS NULL OR sent_at >= created_at) AND (verified_at IS NULL OR verified_at >= created_at) AND (invalidated_at IS NULL OR invalidated_at >= created_at))
     - email_verification_challenges_verified_state_check: CHECK (verified_at IS NULL OR delivery_status = 'sent'::text AND sent_at IS NOT NULL)
-  '''
-}
-
-Table iam_identity.email_verification_operation_guards {
-  id smallint [pk]
-
-  Note: '''
-    Checks:
-    - email_verification_operation_guards_singleton_check: CHECK (id = 1)
   '''
 }
 

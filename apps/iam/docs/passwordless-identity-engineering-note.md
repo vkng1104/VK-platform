@@ -47,12 +47,12 @@ Pessimistic and optimistic locking overlap but act at different times:
 - `@Version` detects a stale write at flush time and rolls its transaction back. It is useful protection for future update paths that do not explicitly lock.
 - Neither can lock a row that does not exist, which is why first-time identity creation uses pre-created guard rows plus a database unique constraint.
 
-There are two guard designs:
+Each flow uses what its rule needs:
 
-- Email-verification challenge creation uses one singleton guard because it calculates a strict global start limit and coordinates cleanup. A global invariant requires a global serialization point. OTP verification and email delivery are not serialized by this guard.
+- Email verification uses no guard. Redis counts starts before they reach PostgreSQL, and a partial unique index allows one active challenge per email and purpose. If two starts race, the database accepts one and the other gets the normal rate-limit answer. Cleanup skips locked rows, so it never waits for a start or a verification.
 - Identity creation uses 64 striped guards because its invariant is per identity: one fingerprint maps to one account. The first fingerprint byte selects a stripe, so identical identities always serialize while most unrelated identities proceed concurrently. The unique `(kind, identifier_fingerprint)` constraint remains the final safety net.
 
-These PostgreSQL row locks coordinate every IAM instance sharing the database, are released automatically on commit/rollback/failure, and do not require Redis.
+These PostgreSQL locks and constraints coordinate every IAM instance sharing the database and do not require Redis.
 
 ## Defensive digest handling
 

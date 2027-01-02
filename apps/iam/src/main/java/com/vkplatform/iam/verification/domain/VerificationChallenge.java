@@ -13,7 +13,6 @@ public record VerificationChallenge(
         UUID id,
         VerificationPurpose purpose,
         byte[] emailFingerprint,
-        byte[] requesterFingerprint,
         byte[] otpDigest,
         int attemptCount,
         int maxAttempts,
@@ -27,7 +26,6 @@ public record VerificationChallenge(
 ) {
     public VerificationChallenge {
         emailFingerprint = emailFingerprint.clone();
-        requesterFingerprint = requesterFingerprint == null ? null : requesterFingerprint.clone();
         otpDigest = otpDigest.clone();
     }
 
@@ -36,8 +34,7 @@ public record VerificationChallenge(
             UUID id,
             VerificationPurpose purpose,
             byte[] emailFingerprint,
-            byte[] requesterFingerprint,
-            byte[] otpDigest,
+                byte[] otpDigest,
             int maxAttempts,
             Instant expiresAt,
             Instant resendNotBefore,
@@ -47,7 +44,6 @@ public record VerificationChallenge(
                 id,
                 purpose,
                 emailFingerprint,
-                requesterFingerprint,
                 otpDigest,
                 0,
                 maxAttempts,
@@ -70,7 +66,6 @@ public record VerificationChallenge(
                 id,
                 purpose,
                 emailFingerprint,
-                requesterFingerprint,
                 otpDigest,
                 attemptCount + 1,
                 maxAttempts,
@@ -94,7 +89,6 @@ public record VerificationChallenge(
                 id,
                 purpose,
                 emailFingerprint,
-                requesterFingerprint,
                 otpDigest,
                 attemptCount,
                 maxAttempts,
@@ -111,11 +105,6 @@ public record VerificationChallenge(
     @Override
     public byte[] emailFingerprint() {
         return emailFingerprint.clone();
-    }
-
-    @Override
-    public byte[] requesterFingerprint() {
-        return requesterFingerprint == null ? null : requesterFingerprint.clone();
     }
 
     @Override

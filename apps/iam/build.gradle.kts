@@ -102,8 +102,7 @@ tasks.register("generatePersistence") {
 			"com/vkplatform/iam/session/infrastructure/persistence/entity/SigningKeyEntity_.java",
 			"com/vkplatform/iam/session/infrastructure/persistence/entity/SigningKeyEventEntity_.java",
 			"com/vkplatform/iam/session/infrastructure/persistence/entity/SigningKeyOperationGuardEntity_.java",
-			"com/vkplatform/iam/verification/infrastructure/persistence/entity/EmailVerificationChallengeEntity_.java",
-			"com/vkplatform/iam/verification/infrastructure/persistence/entity/EmailVerificationOperationGuardEntity_.java"
+			"com/vkplatform/iam/verification/infrastructure/persistence/entity/EmailVerificationChallengeEntity_.java"
 		)
 		val missingMetamodels = expectedMetamodels.filterNot {
 			generatedSourceDirectory.resolve(it).isFile
