@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -15,6 +16,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -42,11 +46,15 @@ class VisitorRateLimitIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private StringRedisTemplate redis;
+
     @MockitoBean
     private VerificationEmailSender sender;
 
     @BeforeEach
-    void cleanDatabase() {
+    void resetLimitsAndChallenges() {
+        redis.delete(redis.keys("iam:verification:*"));
         jdbcTemplate.update("DELETE FROM iam_identity.email_verification_challenges");
     }
 
@@ -59,6 +67,7 @@ class VisitorRateLimitIntegrationTest {
 
         assertThat(start(SIGN_IN, SECRET, "203.0.113.7")).isEqualTo(429);
         assertThat(start(CV_ACCESS, SECRET, "203.0.113.7")).isEqualTo(429);
+        verify(sender, times(VISITOR_LIMIT)).send(any(), any(), any());
         assertThat(start(SIGN_IN, SECRET, "203.0.113.8")).isEqualTo(202);
         assertThat(start(SIGN_IN, SECRET, null)).isEqualTo(202);
     }

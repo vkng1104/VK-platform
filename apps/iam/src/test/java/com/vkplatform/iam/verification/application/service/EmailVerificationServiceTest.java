@@ -10,12 +10,14 @@ import com.vkplatform.iam.verification.application.port.out.EmailVerificationOpe
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
+import com.vkplatform.iam.verification.application.port.out.VerificationStartRateLimiter;
 import com.vkplatform.iam.verification.domain.EmailAddress;
 import com.vkplatform.iam.verification.domain.EmailDeliveryStatus;
 import com.vkplatform.iam.verification.domain.VerificationChallenge;
 import com.vkplatform.iam.verification.domain.VerificationCode;
 import com.vkplatform.iam.verification.domain.VerificationFailure;
 import com.vkplatform.iam.verification.domain.VerificationPolicy;
+import com.vkplatform.iam.verification.domain.VerificationPolicy.Limit;
 import com.vkplatform.iam.verification.domain.VerificationPurpose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,8 +43,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.argumentSet;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -59,21 +61,19 @@ class EmailVerificationServiceTest {
     private static final byte[] REQUESTER_FINGERPRINT = bytes(2);
     private static final byte[] CODE_DIGEST = bytes(3);
 
-    /** Allows two starts per window so a test can fill a window with two stored challenges. */
-    private static final VerificationPolicy TIGHT_POLICY = new VerificationPolicy(
+    private static final VerificationPolicy POLICY = new VerificationPolicy(
             Duration.ofMinutes(5),
+            5,
             Duration.ofMinutes(1),
-            Duration.ofMinutes(15),
-            2,
-            Duration.ofHours(1),
-            2,
-            Duration.ofHours(24),
-            2,
-            5
+            new Limit(3, Duration.ofMinutes(15)),
+            new Limit(10, Duration.ofHours(1)),
+            new Limit(20, Duration.ofDays(1)),
+            new Limit(100, Duration.ofDays(1))
     );
 
     private EmailVerificationChallengeRepository challenges;
     private EmailVerificationOperationGuardRepository operationGuards;
+    private VerificationStartRateLimiter rateLimiter;
     private RecordingTransactions transactions;
     private RecordingSender sender;
     private RecordingHasher hasher;
@@ -83,10 +83,22 @@ class EmailVerificationServiceTest {
     void setUp() {
         challenges = mock(EmailVerificationChallengeRepository.class);
         operationGuards = mock(EmailVerificationOperationGuardRepository.class);
+        rateLimiter = mock(VerificationStartRateLimiter.class);
+        when(rateLimiter.acquire(any(), any(), any())).thenReturn(Optional.empty());
         transactions = new RecordingTransactions();
         sender = new RecordingSender();
         hasher = new RecordingHasher();
-        service = service(VerificationPolicy.defaults());
+        service = new EmailVerificationService(
+                challenges,
+                operationGuards,
+                rateLimiter,
+                transactions,
+                sender,
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                () -> new VerificationCode("123456"),
+                hasher,
+                POLICY
+        );
     }
 
     @Test
@@ -126,23 +138,12 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void locksTheGuardFirstAndChecksEveryLimitBeforeReplacingActiveChallenges() {
-        service.start(restrictedStart("192.0.2.15"));
+    void passesTheLimitsThenLocksTheGuardAndReplacesActiveChallenges() {
+        UUID id = service.start(restrictedStart("192.0.2.15")).id();
 
-        InOrder order = inOrder(operationGuards, challenges);
+        InOrder order = inOrder(rateLimiter, operationGuards, challenges);
+        order.verify(rateLimiter).acquire(eq(id), aryEq(EMAIL_FINGERPRINT), aryEq(REQUESTER_FINGERPRINT));
         order.verify(operationGuards).lock();
-        order.verify(challenges).findLatestByEmailFingerprint(aryEq(EMAIL_FINGERPRINT));
-        order.verify(challenges).findNewestByEmailFingerprintCreatedSince(
-                aryEq(EMAIL_FINGERPRINT),
-                eq(NOW.minus(Duration.ofMinutes(15))),
-                eq(3)
-        );
-        order.verify(challenges).findNewestCreatedSince(NOW.minus(Duration.ofHours(24)), 100);
-        order.verify(challenges).findNewestByRequesterFingerprintCreatedSince(
-                aryEq(REQUESTER_FINGERPRINT),
-                eq(NOW.minus(Duration.ofHours(1))),
-                eq(10)
-        );
         order.verify(challenges).invalidateActive(
                 aryEq(EMAIL_FINGERPRINT),
                 eq(VerificationPurpose.RESTRICTED_RESOURCE_ACCESS),
@@ -168,7 +169,7 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void omitsTheRequesterFingerprintAndItsLimitWhenNoAddressIsAvailable() {
+    void omitsTheRequesterFingerprintWhenNoAddressIsAvailable() {
         service.start(new StartEmailVerification(
                 "reader@example.com",
                 "restricted_resource_access",
@@ -177,7 +178,7 @@ class EmailVerificationServiceTest {
 
         assertThat(created().requesterFingerprint()).isNull();
         assertThat(hasher.requesterAddress).isNull();
-        verify(challenges, never()).findNewestByRequesterFingerprintCreatedSince(any(), any(), anyInt());
+        verify(rateLimiter).acquire(any(), aryEq(EMAIL_FINGERPRINT), isNull());
     }
 
     @Test
@@ -197,7 +198,7 @@ class EmailVerificationServiceTest {
 
         assertThat(transactions.started()).isZero();
         assertThat(sender.recipient).isNull();
-        verifyNoInteractions(challenges, operationGuards);
+        verifyNoInteractions(challenges, operationGuards, rateLimiter);
     }
 
     @Test
@@ -239,80 +240,28 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void rejectsAStartDuringTheResendCooldown() {
-        when(challenges.findLatestByEmailFingerprint(aryEq(EMAIL_FINGERPRINT)))
-                .thenReturn(Optional.of(storedAt(NOW.minusSeconds(10))));
+    void aRefusedStartTouchesNeitherTheDatabaseNorTheSender() {
+        when(rateLimiter.acquire(any(), any(), any())).thenReturn(Optional.of(Duration.ofSeconds(50)));
 
-        assertRateLimited(service, NOW.plusSeconds(50));
+        assertThatThrownBy(() -> service.start(restrictedStart("192.0.2.15")))
+                .isInstanceOfSatisfying(VerificationFailure.class, failure -> {
+                    assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
+                    assertThat(failure.retryAt()).isEqualTo(NOW.plusSeconds(50));
+                });
+
+        assertNothingStarted();
     }
 
     @Test
-    void allowsAStartOnceTheResendCooldownHasPassed() {
-        when(challenges.findLatestByEmailFingerprint(aryEq(EMAIL_FINGERPRINT)))
-                .thenReturn(Optional.of(storedAt(NOW.minusSeconds(60))));
+    void sendsNoCodeWhenTheLimitsCannotBeChecked() {
+        VerificationFailure unavailable = VerificationFailure.rateLimitUnavailable(new IllegalStateException());
+        when(rateLimiter.acquire(any(), any(), any())).thenThrow(unavailable);
 
-        service.start(restrictedStart("192.0.2.15"));
+        assertThatThrownBy(() -> service.startSignIn(
+                new StartSignInEmailVerification("reader@example.com", "192.0.2.15")
+        )).isSameAs(unavailable);
 
-        verify(challenges).create(any());
-    }
-
-    @Test
-    void rejectsAStartUntilTheOldestStartLeavesAFullEmailWindow() {
-        EmailVerificationService tight = service(TIGHT_POLICY);
-        when(challenges.findNewestByEmailFingerprintCreatedSince(
-                aryEq(EMAIL_FINGERPRINT),
-                eq(NOW.minus(Duration.ofMinutes(15))),
-                eq(2)
-        )).thenReturn(List.of(storedAt(NOW.minus(Duration.ofMinutes(5))), storedAt(NOW.minus(Duration.ofMinutes(10)))));
-
-        assertRateLimited(tight, NOW.plus(Duration.ofMinutes(5)));
-    }
-
-    @Test
-    void allowsAStartWhileTheEmailWindowHasRoom() {
-        EmailVerificationService tight = service(TIGHT_POLICY);
-        when(challenges.findNewestByEmailFingerprintCreatedSince(any(), any(), anyInt()))
-                .thenReturn(List.of(storedAt(NOW.minus(Duration.ofMinutes(5)))));
-
-        tight.start(restrictedStart("192.0.2.15"));
-
-        verify(challenges).create(any());
-    }
-
-    @Test
-    void rejectsAStartUntilTheOldestStartLeavesAFullGlobalWindow() {
-        EmailVerificationService tight = service(TIGHT_POLICY);
-        when(challenges.findNewestCreatedSince(NOW.minus(Duration.ofHours(24)), 2))
-                .thenReturn(List.of(storedAt(NOW.minus(Duration.ofHours(12))), storedAt(NOW.minus(Duration.ofHours(23)))));
-
-        assertRateLimited(tight, NOW.plus(Duration.ofHours(1)));
-    }
-
-    @Test
-    void rejectsAStartUntilTheOldestStartLeavesAFullRequesterWindow() {
-        EmailVerificationService tight = service(TIGHT_POLICY);
-        when(challenges.findNewestByRequesterFingerprintCreatedSince(
-                aryEq(REQUESTER_FINGERPRINT),
-                eq(NOW.minus(Duration.ofHours(1))),
-                eq(2)
-        )).thenReturn(List.of(storedAt(NOW.minus(Duration.ofMinutes(30))), storedAt(NOW.minus(Duration.ofMinutes(50)))));
-
-        assertRateLimited(tight, NOW.plus(Duration.ofMinutes(10)));
-    }
-
-    @Test
-    void reportsTheLatestRetryTimeWhenSeveralLimitsApply() {
-        EmailVerificationService tight = service(TIGHT_POLICY);
-        when(challenges.findLatestByEmailFingerprint(any()))
-                .thenReturn(Optional.of(storedAt(NOW.minusSeconds(10))));
-        when(challenges.findNewestByEmailFingerprintCreatedSince(any(), any(), anyInt()))
-                .thenReturn(List.of(storedAt(NOW.minusSeconds(10)), storedAt(NOW.minus(Duration.ofMinutes(10)))));
-        when(challenges.findNewestCreatedSince(any(), anyInt()))
-                .thenReturn(List.of(storedAt(NOW.minusSeconds(10)), storedAt(NOW.minus(Duration.ofHours(23)))));
-        when(challenges.findNewestByRequesterFingerprintCreatedSince(any(), any(), anyInt()))
-                .thenReturn(List.of(storedAt(NOW.minusSeconds(10)), storedAt(NOW.minus(Duration.ofMinutes(50)))));
-
-        assertRateLimited(tight, NOW.plus(Duration.ofHours(1)));
+        assertNothingStarted();
     }
 
     @Test
@@ -450,35 +399,13 @@ class EmailVerificationServiceTest {
                         assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.INVALID_CODE_FORMAT));
 
         assertThat(transactions.started()).isZero();
-        verifyNoInteractions(challenges, operationGuards);
+        verifyNoInteractions(challenges, operationGuards, rateLimiter);
     }
 
-    private EmailVerificationService service(VerificationPolicy policy) {
-        return new EmailVerificationService(
-                challenges,
-                operationGuards,
-                transactions,
-                sender,
-                Clock.fixed(NOW, ZoneOffset.UTC),
-                () -> new VerificationCode("123456"),
-                hasher,
-                policy
-        );
-    }
-
-    private void assertRateLimited(EmailVerificationService rateLimited, Instant expectedRetryAt) {
-        assertThatThrownBy(() -> rateLimited.start(restrictedStart("192.0.2.15")))
-                .isInstanceOfSatisfying(VerificationFailure.class, failure -> {
-                    assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
-                    assertThat(failure.retryAt()).isEqualTo(expectedRetryAt);
-                });
-
-        verify(operationGuards).lock();
-        verify(challenges, never()).invalidateActive(any(), any(), any());
-        verify(challenges, never()).create(any());
-        verify(challenges, never()).markSent(any(), any());
+    private void assertNothingStarted() {
+        assertThat(transactions.started()).isZero();
         assertThat(sender.recipient).isNull();
-        assertThat(transactions.rolledBack()).isEqualTo(1);
+        verifyNoInteractions(challenges, operationGuards);
     }
 
     private List<String> recordTransactionStates() {
@@ -507,21 +434,6 @@ class EmailVerificationServiceTest {
 
     private static StartEmailVerification restrictedStart(String requesterAddress) {
         return new StartEmailVerification("reader@example.com", "restricted_resource_access", requesterAddress);
-    }
-
-    /** A stored challenge of another email that only matters for when it was created. */
-    private static VerificationChallenge storedAt(Instant createdAt) {
-        return VerificationChallenge.pending(
-                UUID.randomUUID(),
-                VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
-                bytes(7),
-                bytes(8),
-                bytes(9),
-                5,
-                createdAt.plusSeconds(300),
-                createdAt.plusSeconds(60),
-                createdAt
-        );
     }
 
     private static VerificationChallenge sent(VerificationPurpose purpose) {

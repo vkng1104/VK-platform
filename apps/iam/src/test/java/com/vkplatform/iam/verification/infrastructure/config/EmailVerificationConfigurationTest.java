@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
@@ -63,7 +64,7 @@ class EmailVerificationConfigurationTest {
 
     @Test
     void cleanupRetentionCannotUndercutTheGlobalThrottleWindow() {
-        VerificationPolicy policy = VerificationPolicy.defaults();
+        VerificationPolicy policy = limits(3).toPolicy();
         EmailVerificationChallengeRepository challenges = mock(EmailVerificationChallengeRepository.class);
         EmailVerificationOperationGuardRepository operationGuards = mock(EmailVerificationOperationGuardRepository.class);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
@@ -103,6 +104,24 @@ class EmailVerificationConfigurationTest {
                 ),
                 policy
         )).hasMessageContaining("EMAIL_VERIFICATION_CLEANUP_BATCH_SIZE");
+    }
+
+    @Test
+    void readsTheLimitsFromSettingsAndRejectsOnesThatAllowNothing() {
+        VerificationPolicy policy = limits(3).toPolicy();
+
+        assertThat(policy.emailLimit()).isEqualTo(new VerificationPolicy.Limit(3, Duration.ofMinutes(15)));
+        assertThat(policy.visitorLimit()).isEqualTo(new VerificationPolicy.Limit(10, Duration.ofHours(1)));
+        assertThat(policy.visitorDailyLimit()).isEqualTo(new VerificationPolicy.Limit(20, Duration.ofDays(1)));
+        assertThat(policy.totalLimit()).isEqualTo(new VerificationPolicy.Limit(100, Duration.ofDays(1)));
+        assertThatThrownBy(() -> limits(0).toPolicy()).hasMessageContaining("IAM_VERIFICATION_");
+    }
+
+    private static VerificationProperties limits(int emailLimit) {
+        return new VerificationProperties(
+                Duration.ofMinutes(5), 5, Duration.ofMinutes(1),
+                emailLimit, Duration.ofMinutes(15), 10, Duration.ofHours(1), 20, 100
+        );
     }
 
     private static EmailVerificationProperties properties(

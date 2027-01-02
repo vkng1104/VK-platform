@@ -70,6 +70,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
+        // Nothing listens here: signed-in visitors must not depend on Redis.
+        "spring.data.redis.port=1",
         "iam.session.enabled=true",
         "iam.email.provider=disabled",
         "iam.email.cleanup-enabled=false",

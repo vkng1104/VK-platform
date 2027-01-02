@@ -162,6 +162,20 @@ class EmailVerificationControllerTest {
     }
 
     @Test
+    void reportsThatCodesAreUnavailableWhenTheLimitsCannotBeChecked() throws Exception {
+        operations.startFailure = VerificationFailure.rateLimitUnavailable(new IllegalStateException("redis"));
+
+        mockMvc.perform(post("/api/v1/email-verifications")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"reader@example.com","purpose":"restricted_resource_access"}
+                                """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("EMAIL_VERIFICATION_UNAVAILABLE"))
+                .andExpect(jsonPath("$.retryable").value(true));
+    }
+
+    @Test
     void preservesEveryValidationErrorCodeFromTheV1Contract() throws Exception {
         operations.startFailure = VerificationFailure.invalidPurpose();
         mockMvc.perform(post("/api/v1/email-verifications")

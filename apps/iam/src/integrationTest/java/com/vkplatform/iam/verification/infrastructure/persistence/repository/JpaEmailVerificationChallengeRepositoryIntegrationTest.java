@@ -128,84 +128,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
     }
 
     @Test
-    void findsTheNewestChallengeOfAnEmailWhateverItsPurposeOrState() {
-        byte[] email = bytes(10);
-        repository.create(pending(email, bytes(11), bytes(12), NOW.minus(Duration.ofMinutes(10))));
-        VerificationChallenge newest = stored(
-                email,
-                VerificationPurpose.SIGN_IN,
-                NOW.minus(Duration.ofMinutes(5)),
-                EmailDeliveryStatus.FAILED,
-                null,
-                NOW.minus(Duration.ofMinutes(4))
-        );
-        repository.create(newest);
-        repository.create(pending(bytes(13), bytes(11), bytes(12), NOW.minus(Duration.ofMinutes(1))));
-
-        assertThat(repository.findLatestByEmailFingerprint(email)).get()
-                .usingRecursiveComparison()
-                .isEqualTo(newest);
-        assertThat(repository.findLatestByEmailFingerprint(bytes(14))).isEmpty();
-    }
-
-    @Test
-    void findsAnEmailsNewestChallengesFromTheWindowStartUpToTheLimit() {
-        byte[] email = bytes(20);
-        Instant windowStart = NOW.minus(Duration.ofMinutes(15));
-        repository.create(pending(email, null, bytes(21), windowStart.minusSeconds(1)));
-        VerificationChallenge atWindowStart = pending(email, null, bytes(22), windowStart);
-        VerificationChallenge older = pending(email, bytes(23), bytes(24), NOW.minus(Duration.ofMinutes(10)));
-        VerificationChallenge newer = pending(email, null, bytes(25), NOW.minus(Duration.ofMinutes(5)));
-        repository.create(atWindowStart);
-        repository.create(newer);
-        repository.create(older);
-        repository.create(pending(bytes(26), null, bytes(27), NOW.minus(Duration.ofMinutes(1))));
-
-        assertThat(ids(repository.findNewestByEmailFingerprintCreatedSince(email, windowStart, 10)))
-                .containsExactly(newer.id(), older.id(), atWindowStart.id());
-        assertThat(ids(repository.findNewestByEmailFingerprintCreatedSince(email, windowStart, 2)))
-                .containsExactly(newer.id(), older.id());
-        assertThat(repository.findNewestByEmailFingerprintCreatedSince(bytes(28), windowStart, 10)).isEmpty();
-    }
-
-    @Test
-    void findsARequestersNewestChallengesFromTheWindowStartUpToTheLimit() {
-        byte[] requester = bytes(30);
-        Instant windowStart = NOW.minus(Duration.ofHours(1));
-        repository.create(pending(bytes(31), requester, bytes(32), windowStart.minusSeconds(1)));
-        VerificationChallenge atWindowStart = pending(bytes(33), requester, bytes(34), windowStart);
-        VerificationChallenge older = pending(bytes(35), requester, bytes(36), NOW.minus(Duration.ofMinutes(50)));
-        VerificationChallenge newer = pending(bytes(37), requester, bytes(38), NOW.minus(Duration.ofMinutes(30)));
-        repository.create(atWindowStart);
-        repository.create(newer);
-        repository.create(older);
-        repository.create(pending(bytes(39), null, bytes(40), NOW.minus(Duration.ofMinutes(1))));
-        repository.create(pending(bytes(41), bytes(42), bytes(43), NOW.minus(Duration.ofMinutes(1))));
-
-        assertThat(ids(repository.findNewestByRequesterFingerprintCreatedSince(requester, windowStart, 10)))
-                .containsExactly(newer.id(), older.id(), atWindowStart.id());
-        assertThat(ids(repository.findNewestByRequesterFingerprintCreatedSince(requester, windowStart, 2)))
-                .containsExactly(newer.id(), older.id());
-    }
-
-    @Test
-    void findsTheNewestChallengesOfEveryEmailFromTheWindowStartUpToTheLimit() {
-        Instant windowStart = NOW.minus(Duration.ofHours(24));
-        repository.create(pending(bytes(50), bytes(51), bytes(52), windowStart.minusSeconds(1)));
-        VerificationChallenge atWindowStart = pending(bytes(53), bytes(54), bytes(55), windowStart);
-        VerificationChallenge older = pending(bytes(56), null, bytes(57), NOW.minus(Duration.ofHours(23)));
-        VerificationChallenge newer = pending(bytes(58), bytes(59), bytes(60), NOW.minus(Duration.ofHours(12)));
-        repository.create(atWindowStart);
-        repository.create(newer);
-        repository.create(older);
-
-        assertThat(ids(repository.findNewestCreatedSince(windowStart, 10)))
-                .containsExactly(newer.id(), older.id(), atWindowStart.id());
-        assertThat(ids(repository.findNewestCreatedSince(windowStart, 2)))
-                .containsExactly(newer.id(), older.id());
-    }
-
-    @Test
     void invalidatesOnlyTheEmailsActiveChallengesOfThePurpose() {
         byte[] email = bytes(61);
         Instant earlier = NOW.minus(Duration.ofMinutes(4));
@@ -399,10 +321,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
 
     private Statistics statistics() {
         return entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-    }
-
-    private static List<UUID> ids(List<VerificationChallenge> challenges) {
-        return challenges.stream().map(VerificationChallenge::id).toList();
     }
 
     private static VerificationChallenge pending(

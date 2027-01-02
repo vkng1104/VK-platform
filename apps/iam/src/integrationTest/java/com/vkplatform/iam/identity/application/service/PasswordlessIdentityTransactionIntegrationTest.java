@@ -289,7 +289,8 @@ class PasswordlessIdentityTransactionIntegrationTest {
                 EmailVerificationChallengeRepository challenges,
                 EmailVerificationOperationGuardRepository operationGuards,
                 PlatformTransactionManager transactionManager,
-                Clock clock
+                Clock clock,
+                VerificationPolicy policy
         ) {
             VerificationCodeGenerator generator = () -> new VerificationCode("123456");
             VerificationCodeHasher hasher = new VerificationCodeHasher() {
@@ -311,13 +312,14 @@ class PasswordlessIdentityTransactionIntegrationTest {
             return new EmailVerificationService(
                     challenges,
                     operationGuards,
+                    (startId, emailFingerprint, requesterFingerprint) -> Optional.empty(),
                     new TransactionTemplate(transactionManager),
                     (recipient, code, expiresAt) -> {
                     },
                     clock,
                     generator,
                     hasher,
-                    VerificationPolicy.defaults()
+                    policy
             );
         }
 

@@ -76,11 +76,26 @@ class ArchitectureTest {
     @Test
     void persistenceTypesStayInsideVerificationInfrastructure() {
         noClasses()
-                .that().resideOutsideOfPackage("..verification.infrastructure.persistence..")
+                .that().resideOutsideOfPackages(
+                        "..verification.infrastructure.persistence..",
+                        "..verification.infrastructure.ratelimit.."
+                )
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "..verification.infrastructure.persistence..",
                         "jakarta.persistence..",
                         "org.springframework.data.."
+                )
+                .check(new ClassFileImporter().importPackages("com.vkplatform.iam.verification"));
+    }
+
+    @Test
+    void rateLimitsUseRedisAndNotTheDatabase() {
+        noClasses()
+                .that().resideInAPackage("..verification.infrastructure.ratelimit..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "..verification.infrastructure.persistence..",
+                        "jakarta.persistence..",
+                        "org.springframework.data.jpa.."
                 )
                 .check(new ClassFileImporter().importPackages("com.vkplatform.iam.verification"));
     }

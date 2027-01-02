@@ -31,6 +31,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -64,6 +65,9 @@ class EmailVerificationTransactionIntegrationTest {
     private EmailVerificationOperationGuardRepository operationGuards;
 
     @Autowired
+    private VerificationPolicy policy;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @Autowired
@@ -78,38 +82,18 @@ class EmailVerificationTransactionIntegrationTest {
         statistics().clear();
     }
 
+    /** Redis allows one start a minute. This covers the moment after it lost its data. */
     @Test
-    void concurrentStartsCannotBypassTheDestinationRateLimit() throws Exception {
+    void concurrentStartsLeaveOneActiveChallengeEvenWhenTheLimitsAllowBoth() throws Exception {
         EmailVerificationService service = service((recipient, code, expiresAt) -> {
         });
 
-        List<Boolean> results = runConcurrently(
-                () -> started(service),
-                () -> started(service)
-        );
+        runConcurrently(() -> startedOrReplaced(service), () -> startedOrReplaced(service));
 
-        assertThat(results).containsExactlyInAnyOrder(true, false);
-        assertThat(challengeCount()).isEqualTo(1);
-    }
-
-    @Test
-    void aRejectedStartLeavesTheActiveChallengeUntouched() {
-        EmailVerificationService service = service((recipient, code, expiresAt) -> {
-        });
-        VerificationChallengeStarted first = service.start(start());
-
-        assertThatThrownBy(() -> service.start(start()))
-                .isInstanceOfSatisfying(VerificationFailure.class, failure -> {
-                    assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
-                    assertThat(failure.retryAt()).isEqualTo(NOW.plusSeconds(60));
-                });
-
-        assertThat(challengeCount()).isEqualTo(1);
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT invalidated_at FROM iam_identity.email_verification_challenges WHERE id = ?",
-                Instant.class,
-                first.id()
-        )).isNull();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT invalidated_at IS NULL FROM iam_identity.email_verification_challenges",
+                Boolean.class
+        )).containsExactlyInAnyOrder(true, false);
     }
 
     @Test
@@ -180,7 +164,7 @@ class EmailVerificationTransactionIntegrationTest {
         statistics().clear();
         UUID id = service.start(start()).id();
         assertThat(statementsBeforeDelivery).singleElement()
-                .satisfies(registration -> assertThat(registration).isLessThanOrEqualTo(8));
+                .satisfies(registration -> assertThat(registration).isLessThanOrEqualTo(4));
 
         statistics().clear();
         service.verify(new VerifyEmailCode(id.toString(), CODE));
@@ -198,6 +182,7 @@ class EmailVerificationTransactionIntegrationTest {
         return new EmailVerificationService(
                 challenges,
                 operationGuards,
+                (startId, emailFingerprint, requesterFingerprint) -> Optional.empty(),
                 new TransactionTemplate(transactionManager),
                 sender,
                 Clock.fixed(NOW, ZoneOffset.UTC),
@@ -206,7 +191,7 @@ class EmailVerificationTransactionIntegrationTest {
                         "an-otp-pepper-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8),
                         "a-fingerprint-key-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8)
                 ),
-                VerificationPolicy.defaults()
+                policy
         );
     }
 
@@ -221,12 +206,12 @@ class EmailVerificationTransactionIntegrationTest {
         );
     }
 
-    private static boolean started(EmailVerificationService service) {
+    /** The other start may replace this one before its email is recorded as sent. */
+    private static boolean startedOrReplaced(EmailVerificationService service) {
         try {
             service.start(start());
             return true;
-        } catch (VerificationFailure failure) {
-            assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
+        } catch (IllegalStateException replaced) {
             return false;
         }
     }
@@ -256,13 +241,6 @@ class EmailVerificationTransactionIntegrationTest {
                 createdAt.plusSeconds(300),
                 createdAt.plusSeconds(60),
                 createdAt
-        );
-    }
-
-    private int challengeCount() {
-        return jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM iam_identity.email_verification_challenges",
-                Integer.class
         );
     }
 
