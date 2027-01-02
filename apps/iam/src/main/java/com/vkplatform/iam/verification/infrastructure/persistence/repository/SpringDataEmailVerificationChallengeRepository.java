@@ -13,10 +13,6 @@ interface SpringDataEmailVerificationChallengeRepository extends
         JpaRepository<EmailVerificationChallengeEntity, UUID>,
         JpaSpecificationExecutor<EmailVerificationChallengeEntity> {
 
-    Optional<EmailVerificationChallengeEntity> findFirstByEmailFingerprintOrderByCreatedAtDesc(
-            byte[] emailFingerprint
-    );
-
     @Override
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<EmailVerificationChallengeEntity> findById(UUID id);

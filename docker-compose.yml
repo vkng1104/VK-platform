@@ -31,6 +31,17 @@ services:
       timeout: 3s
       retries: 15
 
+  # Counts code requests. It keeps nothing on disk, so a restart resets the limits. It has no
+  # password, so it has no published port either.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   migrate:
     image: vk-platform-api:development
     environment:
@@ -133,6 +144,8 @@ services:
       IAM_DATABASE_URL: jdbc:postgresql://iam-postgres:5432/vk_platform_iam
       IAM_DATABASE_USERNAME: vk_platform_iam
       IAM_DATABASE_PASSWORD: vk_platform_iam
+      IAM_REDIS_HOST: redis
+      IAM_REDIS_PORT: 6379
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-disabled}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
       GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}
@@ -145,6 +158,15 @@ services:
       # A name without a value is passed from .env. If .env lacks it, application.yml decides.
       IAM_AUTHENTICATION_AUDIENCE:
       IAM_AUTHENTICATION_GRANT_TTL:
+      IAM_VERIFICATION_CODE_TTL:
+      IAM_VERIFICATION_MAX_ATTEMPTS:
+      IAM_VERIFICATION_RESEND_COOLDOWN:
+      IAM_VERIFICATION_EMAIL_LIMIT:
+      IAM_VERIFICATION_EMAIL_WINDOW:
+      IAM_VERIFICATION_VISITOR_LIMIT:
+      IAM_VERIFICATION_VISITOR_WINDOW:
+      IAM_VERIFICATION_VISITOR_DAILY_LIMIT:
+      IAM_VERIFICATION_TOTAL_DAILY_LIMIT:
       IAM_SESSION_ENABLED:
       IAM_SESSION_COOKIE_NAME:
       IAM_SESSION_COOKIE_SECURE:
@@ -179,6 +201,8 @@ services:
     depends_on:
       iam-migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/healthz"]
       interval: 3s
@@ -295,6 +319,16 @@ services:
       timeout: 3s
       retries: 15
 
+  redis-test:
+    image: redis:8-alpine
+    profiles: ["test"]
+    command: ["redis-server", "--save", "", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   migrate-test:
     image: vk-platform-api:test-development
     build:
@@ -349,9 +383,13 @@ services:
       IAM_DATABASE_URL: jdbc:postgresql://iam-postgres-test:5432/vk_platform_iam_test
       IAM_DATABASE_USERNAME: vk_platform_iam
       IAM_DATABASE_PASSWORD: vk_platform_iam
+      IAM_REDIS_HOST: redis-test
+      IAM_REDIS_PORT: 6379
       EMAIL_PROVIDER: disabled
       EMAIL_VERIFICATION_CLEANUP_ENABLED: false
     depends_on:
+      redis-test:
+        condition: service_healthy
       iam-migrate-test:
         condition: service_completed_successfully
 

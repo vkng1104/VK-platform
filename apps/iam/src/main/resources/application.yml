@@ -19,6 +19,20 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+  # Counts code requests. Without it no codes can be requested, but everything else works, so it
+  # has no health check.
+  data:
+    redis:
+      host: ${IAM_REDIS_HOST:localhost}
+      port: ${IAM_REDIS_PORT:6379}
+      username: ${IAM_REDIS_USERNAME:}
+      password: ${IAM_REDIS_PASSWORD:}
+      ssl:
+        enabled: ${IAM_REDIS_TLS:false}
+      connect-timeout: 500ms
+      timeout: 500ms
+      repositories:
+        enabled: false
   jackson:
     deserialization:
       fail-on-unknown-properties: true
@@ -40,6 +54,9 @@ server:
         path: /
 
 management:
+  health:
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -104,6 +121,16 @@ iam:
     operator-client-secret: ${IAM_OPERATOR_CLIENT_SECRET:}
     operator-client-secret-expires-at: ${IAM_OPERATOR_CLIENT_SECRET_EXPIRES_AT:}
     operator-batch-size: ${IAM_OPERATOR_BATCH_SIZE:100}
+  verification:
+    code-ttl: ${IAM_VERIFICATION_CODE_TTL:PT5M}
+    max-attempts: ${IAM_VERIFICATION_MAX_ATTEMPTS:5}
+    resend-cooldown: ${IAM_VERIFICATION_RESEND_COOLDOWN:PT1M}
+    email-limit: ${IAM_VERIFICATION_EMAIL_LIMIT:3}
+    email-window: ${IAM_VERIFICATION_EMAIL_WINDOW:PT15M}
+    visitor-limit: ${IAM_VERIFICATION_VISITOR_LIMIT:10}
+    visitor-window: ${IAM_VERIFICATION_VISITOR_WINDOW:PT1H}
+    visitor-daily-limit: ${IAM_VERIFICATION_VISITOR_DAILY_LIMIT:20}
+    total-daily-limit: ${IAM_VERIFICATION_TOTAL_DAILY_LIMIT:100}
   email:
     provider: ${EMAIL_PROVIDER:disabled}
     from-address: ${EMAIL_FROM_ADDRESS:}

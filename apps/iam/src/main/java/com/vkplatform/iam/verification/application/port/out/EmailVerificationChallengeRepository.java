@@ -4,31 +4,10 @@ import com.vkplatform.iam.verification.domain.VerificationChallenge;
 import com.vkplatform.iam.verification.domain.VerificationPurpose;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface EmailVerificationChallengeRepository {
-    /** Finds the newest challenge for the email, whatever its purpose or state. */
-    Optional<VerificationChallenge> findLatestByEmailFingerprint(byte[] emailFingerprint);
-
-    /** Finds up to {@code limit} challenges for the email created at or after the given time, newest first. */
-    List<VerificationChallenge> findNewestByEmailFingerprintCreatedSince(
-            byte[] emailFingerprint,
-            Instant createdSince,
-            int limit
-    );
-
-    /** Finds up to {@code limit} challenges for the requester created at or after the given time, newest first. */
-    List<VerificationChallenge> findNewestByRequesterFingerprintCreatedSince(
-            byte[] requesterFingerprint,
-            Instant createdSince,
-            int limit
-    );
-
-    /** Finds up to {@code limit} challenges created at or after the given time, newest first. */
-    List<VerificationChallenge> findNewestCreatedSince(Instant createdSince, int limit);
-
     /** Locks the challenge row until the caller's transaction ends. */
     Optional<VerificationChallenge> findLockedById(UUID id);
 

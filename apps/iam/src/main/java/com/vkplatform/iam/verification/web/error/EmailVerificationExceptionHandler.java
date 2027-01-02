@@ -95,6 +95,22 @@ public class EmailVerificationExceptionHandler {
                         retryAfter
                 );
             }
+            case RATE_LIMIT_UNAVAILABLE -> {
+                LOGGER.warn(
+                        "Email verification rate limits unavailable; request_id={}; cause_type={}",
+                        RequestContext.requestId(request),
+                        causeType(failure)
+                );
+                yield response(
+                        request,
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "EMAIL_VERIFICATION_UNAVAILABLE",
+                        "Verification codes are not available right now. Try again later.",
+                        true,
+                        null,
+                        null
+                );
+            }
             case DELIVERY_UNAVAILABLE -> {
                 LOGGER.warn(
                         "Email verification delivery unavailable; request_id={}; cause_type={}",

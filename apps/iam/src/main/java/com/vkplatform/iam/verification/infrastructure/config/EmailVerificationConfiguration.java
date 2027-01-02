@@ -6,6 +6,7 @@ import com.vkplatform.iam.verification.application.port.out.EmailVerificationOpe
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
+import com.vkplatform.iam.verification.application.port.out.VerificationStartRateLimiter;
 import com.vkplatform.iam.verification.application.service.EmailVerificationCleanupService;
 import com.vkplatform.iam.verification.application.service.EmailVerificationService;
 import com.vkplatform.iam.verification.domain.VerificationPolicy;
@@ -73,8 +74,8 @@ public class EmailVerificationConfiguration {
     }
 
     @Bean
-    VerificationPolicy verificationPolicy() {
-        return VerificationPolicy.defaults();
+    VerificationPolicy verificationPolicy(VerificationProperties properties) {
+        return properties.toPolicy();
     }
 
     @Bean
@@ -87,9 +88,9 @@ public class EmailVerificationConfiguration {
             VerificationPolicy policy
     ) {
         Duration retention = properties.cleanupRetention();
-        if (retention == null || retention.compareTo(policy.globalWindow()) < 0) {
+        if (retention == null || retention.compareTo(policy.totalLimit().window()) < 0) {
             throw new IllegalStateException(
-                    "EMAIL_VERIFICATION_RETENTION must be at least " + policy.globalWindow()
+                    "EMAIL_VERIFICATION_RETENTION must be at least " + policy.totalLimit().window()
             );
         }
         if (properties.cleanupBatchSize() <= 0) {
@@ -110,6 +111,7 @@ public class EmailVerificationConfiguration {
     EmailVerificationOperations emailVerificationOperations(
             EmailVerificationChallengeRepository challenges,
             EmailVerificationOperationGuardRepository operationGuards,
+            VerificationStartRateLimiter rateLimiter,
             PlatformTransactionManager transactionManager,
             VerificationEmailSender sender,
             Clock clock,
@@ -120,6 +122,7 @@ public class EmailVerificationConfiguration {
         return new EmailVerificationService(
                 challenges,
                 operationGuards,
+                rateLimiter,
                 new TransactionTemplate(transactionManager),
                 sender,
                 clock,

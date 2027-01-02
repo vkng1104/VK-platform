@@ -713,7 +713,7 @@ components:
             request_id: 0a1b2c3d4e5f67890123456789abcdef
             retryable: true
     EmailDeliveryUnavailable:
-      description: The verification email could not be delivered.
+      description: The verification email could not be delivered, or the limits could not be checked.
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -723,11 +723,21 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/PublicError"
-          example:
-            code: EMAIL_DELIVERY_UNAVAILABLE
-            message: We could not send the verification email. Try again later.
-            request_id: 0a1b2c3d4e5f67890123456789abcdef
-            retryable: true
+          examples:
+            deliveryUnavailable:
+              summary: The email provider failed
+              value:
+                code: EMAIL_DELIVERY_UNAVAILABLE
+                message: We could not send the verification email. Try again later.
+                request_id: 0a1b2c3d4e5f67890123456789abcdef
+                retryable: true
+            limitsUnavailable:
+              summary: The limits could not be checked, so no email was sent
+              value:
+                code: EMAIL_VERIFICATION_UNAVAILABLE
+                message: Verification codes are not available right now. Try again later.
+                request_id: 0a1b2c3d4e5f67890123456789abcdef
+                retryable: true
     VerifyEmailChallengeBadRequest:
       description: The challenge ID, code, or JSON body is invalid.
       headers:

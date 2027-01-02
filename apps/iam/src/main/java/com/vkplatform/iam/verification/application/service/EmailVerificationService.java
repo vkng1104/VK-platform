@@ -11,6 +11,7 @@ import com.vkplatform.iam.verification.application.port.out.EmailVerificationOpe
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
+import com.vkplatform.iam.verification.application.port.out.VerificationStartRateLimiter;
 import com.vkplatform.iam.verification.domain.EmailAddress;
 import com.vkplatform.iam.verification.domain.EmailDeliveryStatus;
 import com.vkplatform.iam.verification.domain.VerificationChallenge;
@@ -22,9 +23,7 @@ import org.springframework.transaction.support.TransactionOperations;
 
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,9 +33,10 @@ import java.util.regex.Pattern;
  * Starts and verifies email verification challenges.
  *
  * <p>Transactions are explicit because each use case needs a boundary narrower than the method.
- * A start registers its challenge in one transaction that takes the operation guard first, then
- * sends the email and records the delivery outcome outside it, so the guard is never held while
- * the email provider is called. A verification validates its input before it opens a transaction
+ * A start passes the rate limits before it opens one, so a refused start costs the database
+ * nothing. It then registers its challenge in a transaction that takes the operation guard first,
+ * and sends the email and records the delivery outcome outside it, so the guard is never held
+ * while the email provider is called. A verification validates its input before it opens a transaction
  * and reports a wrong code only after that transaction ends, so the failed attempt stays recorded.
  * Both join a transaction the caller already has.
  */
@@ -47,6 +47,7 @@ public final class EmailVerificationService implements EmailVerificationOperatio
 
     private final EmailVerificationChallengeRepository challenges;
     private final EmailVerificationOperationGuardRepository operationGuards;
+    private final VerificationStartRateLimiter rateLimiter;
     private final TransactionOperations transactions;
     private final VerificationEmailSender sender;
     private final Clock clock;
@@ -57,6 +58,7 @@ public final class EmailVerificationService implements EmailVerificationOperatio
     public EmailVerificationService(
             EmailVerificationChallengeRepository challenges,
             EmailVerificationOperationGuardRepository operationGuards,
+            VerificationStartRateLimiter rateLimiter,
             TransactionOperations transactions,
             VerificationEmailSender sender,
             Clock clock,
@@ -66,6 +68,7 @@ public final class EmailVerificationService implements EmailVerificationOperatio
     ) {
         this.challenges = Objects.requireNonNull(challenges);
         this.operationGuards = Objects.requireNonNull(operationGuards);
+        this.rateLimiter = Objects.requireNonNull(rateLimiter);
         this.transactions = Objects.requireNonNull(transactions);
         this.sender = Objects.requireNonNull(sender);
         this.clock = Objects.requireNonNull(clock);
@@ -98,8 +101,14 @@ public final class EmailVerificationService implements EmailVerificationOperatio
             VerificationPurpose purpose,
             String requesterAddress
     ) {
-        VerificationCode code = codeGenerator.generate();
         UUID id = UUID.randomUUID();
+        byte[] emailFingerprint = hasher.emailFingerprint(email);
+        byte[] requesterFingerprint = requesterFingerprint(requesterAddress);
+        rateLimiter.acquire(id, emailFingerprint, requesterFingerprint).ifPresent(wait -> {
+            throw VerificationFailure.rateLimited(clock.instant().plus(wait));
+        });
+
+        VerificationCode code = codeGenerator.generate();
         Instant now = clock.instant();
         Instant expiresAt = now.plus(policy.challengeTtl());
         Instant resendAt = now.plus(policy.resendCooldown());
@@ -107,8 +116,8 @@ public final class EmailVerificationService implements EmailVerificationOperatio
         VerificationChallenge challenge = VerificationChallenge.pending(
                 id,
                 purpose,
-                hasher.emailFingerprint(email),
-                requesterFingerprint(requesterAddress),
+                emailFingerprint,
+                requesterFingerprint,
                 hasher.codeDigest(id, purpose, code),
                 policy.maxAttempts(),
                 expiresAt,
@@ -133,70 +142,13 @@ public final class EmailVerificationService implements EmailVerificationOperatio
     }
 
     /**
-     * Rejects the start while any limit applies, reporting the latest time at which every limit
-     * has passed. Otherwise the new challenge replaces the email's active ones of the same purpose.
-     * The operation guard serializes concurrent starts so they cannot all pass the same limit.
+     * Makes this the email's only active challenge of its purpose. The operation guard stops two
+     * starts from both leaving one active.
      */
     private void createPending(VerificationChallenge challenge) {
         operationGuards.lock();
-
-        Instant now = challenge.createdAt();
-        Instant retryAt = now;
-        Optional<VerificationChallenge> latest = challenges.findLatestByEmailFingerprint(challenge.emailFingerprint());
-        if (latest.isPresent()) {
-            retryAt = later(retryAt, latest.get().createdAt().plus(policy.resendCooldown()));
-        }
-
-        retryAt = later(retryAt, windowRetryAt(
-                challenges.findNewestByEmailFingerprintCreatedSince(
-                        challenge.emailFingerprint(),
-                        now.minus(policy.emailWindow()),
-                        policy.maxStartsPerEmail()
-                ),
-                policy.maxStartsPerEmail(),
-                policy.emailWindow(),
-                now
-        ));
-        retryAt = later(retryAt, windowRetryAt(
-                challenges.findNewestCreatedSince(now.minus(policy.globalWindow()), policy.maxGlobalStarts()),
-                policy.maxGlobalStarts(),
-                policy.globalWindow(),
-                now
-        ));
-        if (challenge.requesterFingerprint() != null) {
-            retryAt = later(retryAt, windowRetryAt(
-                    challenges.findNewestByRequesterFingerprintCreatedSince(
-                            challenge.requesterFingerprint(),
-                            now.minus(policy.requesterWindow()),
-                            policy.maxStartsPerRequester()
-                    ),
-                    policy.maxStartsPerRequester(),
-                    policy.requesterWindow(),
-                    now
-            ));
-        }
-        if (retryAt.isAfter(now)) {
-            throw VerificationFailure.rateLimited(retryAt);
-        }
-
-        challenges.invalidateActive(challenge.emailFingerprint(), challenge.purpose(), now);
+        challenges.invalidateActive(challenge.emailFingerprint(), challenge.purpose(), challenge.createdAt());
         challenges.create(challenge);
-    }
-
-    /**
-     * A window is full when it already holds {@code limit} starts. The next start is then allowed
-     * once the oldest of those starts leaves the window.
-     */
-    private static Instant windowRetryAt(
-            List<VerificationChallenge> newestStarts,
-            int limit,
-            Duration window,
-            Instant now
-    ) {
-        if (newestStarts.size() < limit) {
-            return now;
-        }
-        return newestStarts.getLast().createdAt().plus(window);
     }
 
     @Override
@@ -268,9 +220,5 @@ public final class EmailVerificationService implements EmailVerificationOperatio
             return null;
         }
         return hasher.requesterFingerprint(requesterAddress.strip());
-    }
-
-    private static Instant later(Instant first, Instant second) {
-        return second.isAfter(first) ? second : first;
     }
 }

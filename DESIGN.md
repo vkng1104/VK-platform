@@ -266,6 +266,7 @@ browser -> trusted proxies             each adds the address it was called from 
 - Never read `x-forwarded-for` anywhere else. Entries left of the trusted ones may be typed by the visitor, and Next.js keeps them.
 - Change `WEB_TRUSTED_PROXY_HOPS` in the same release that adds or removes a proxy. Too high lets visitors choose their address; too low makes them share the proxy's.
 - With no known address, only the per-email and total limits apply.
+- Redis only counts code requests. PostgreSQL owns the codes themselves. Do not add Redis to `/readyz`: an outage must not stop token refresh, logout or signing keys.
 
 ## 7. AI Retrieval Runtime
 

@@ -19,6 +19,7 @@ public final class VerificationFailure extends RuntimeException {
         INVALID_CODE_FORMAT,
         INVALID_OR_EXPIRED_CODE,
         RATE_LIMITED,
+        RATE_LIMIT_UNAVAILABLE,
         DELIVERY_UNAVAILABLE
     }
 
@@ -58,6 +59,15 @@ public final class VerificationFailure extends RuntimeException {
 
     public static VerificationFailure rateLimited(Instant retryAt) {
         return new VerificationFailure(Reason.RATE_LIMITED, "email verification rate limited", retryAt, null);
+    }
+
+    public static VerificationFailure rateLimitUnavailable(Throwable cause) {
+        return new VerificationFailure(
+                Reason.RATE_LIMIT_UNAVAILABLE,
+                "email verification rate limits unavailable",
+                null,
+                cause
+        );
     }
 
     public static VerificationFailure deliveryUnavailable(Throwable cause) {

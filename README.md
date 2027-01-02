@@ -139,9 +139,22 @@ POST /api/v1/authentication/challenges
 POST /api/v1/authentication/challenges/{id}/verify
 ```
 
-The start request accepts an email and the supported `restricted_resource_access` purpose. Codes expire after five minutes, allow five attempts, enforce resend and destination/requester/global throttles, and can succeed only once.
+The start request accepts an email and the supported `restricted_resource_access` purpose. Codes expire after five minutes, allow five attempts, and can succeed only once.
 
-The requester is the visitor. Behind a proxy, set `WEB_TRUSTED_PROXY_HOPS` to the number of proxies that add to `x-forwarded-for` (1 for a load balancer, 2 for Cloudflare and a load balancer), so that the web app can pass the visitor's address to IAM. It also needs `IAM_BFF_CLIENT_SECRET` and `IAM_SESSION_ENABLED=true`, which `make iam-setup` sets; without them all visitors share one limit. With the default of 0, as in local development, no per-visitor limit applies.
+IAM counts code requests in Redis before it touches the database or Gmail. CV access and sign-in share these limits:
+
+| Limit | Default |
+| --- | --- |
+| Wait between codes for one email | 1 minute |
+| Codes for one email | 3 in 15 minutes |
+| Codes for one visitor | 10 in 1 hour and 20 in 24 hours |
+| Codes in total | 100 in 24 hours |
+
+The `IAM_VERIFICATION_*` values in `.env.example` change them. IAM logs a warning when 80% of the total is used. If Redis is down, nobody can request a code, but signed-in visitors are not affected and `/readyz` stays ready.
+
+`make dev` starts Redis. Elsewhere, set the `IAM_REDIS_*` values to one private Redis primary with a password and TLS. Redis Cluster does not work. Keep the `noeviction` policy, because evicting a key resets a limit, and turn on persistence, because losing the data resets all of them.
+
+Behind a proxy, set `WEB_TRUSTED_PROXY_HOPS` to the number of proxies that add to `x-forwarded-for` (1 for a load balancer, 2 for Cloudflare and a load balancer), so that the web app can pass the visitor's address to IAM. It also needs `IAM_BFF_CLIENT_SECRET` and `IAM_SESSION_ENABLED=true`, which `make iam-setup` sets; without them all visitors share one limit. With the default of 0, as in local development, no per-visitor limit applies.
 
 The authentication routes bind the same hardened challenge lifecycle to the internal `sign_in` purpose. A successful sign-in verification resolves one account for the normalized email fingerprint and returns a five-minute, audience-bound one-time grant. IAM stores only the grant's SHA-256 digest; raw emails and raw grants are not persisted. `IAM_AUTHENTICATION_AUDIENCE` and `IAM_AUTHENTICATION_GRANT_TTL` configure the intended consumer and lifetime.
 
@@ -216,6 +229,7 @@ Email verification uses these public errors:
 | 422 | `INVALID_OR_EXPIRED_CODE` | Request a new code and try again. Missing, incorrect, expired, used, and attempt-exhausted challenges intentionally share this response. |
 | 429 | `EMAIL_VERIFICATION_RATE_LIMITED` | Wait for the `Retry-After` period. |
 | 503 | `EMAIL_DELIVERY_UNAVAILABLE` | Retry later. |
+| 503 | `EMAIL_VERIFICATION_UNAVAILABLE` | Retry later. IAM cannot check the limits, so it sends no codes. |
 | 500 | `INTERNAL_ERROR` | Retry later or provide `request_id` to support. |
 
 ## Seed local data from another environment

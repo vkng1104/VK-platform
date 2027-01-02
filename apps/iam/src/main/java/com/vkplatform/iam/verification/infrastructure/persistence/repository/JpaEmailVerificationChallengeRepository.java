@@ -8,7 +8,6 @@ import com.vkplatform.iam.verification.infrastructure.persistence.entity.EmailVe
 import com.vkplatform.iam.verification.infrastructure.persistence.specification.EmailVerificationChallengeSpecifications;
 import com.vkplatform.iam.verification.infrastructure.persistence.specification.EmailVerificationChallengeUpdates;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,7 +18,6 @@ import java.util.UUID;
 
 @Repository
 public class JpaEmailVerificationChallengeRepository implements EmailVerificationChallengeRepository {
-    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, EmailVerificationChallengeEntity_.CREATED_AT);
     private static final Sort CLEANUP_ORDER = Sort.by(
             Sort.Order.asc(EmailVerificationChallengeEntity_.CREATED_AT),
             Sort.Order.asc(EmailVerificationChallengeEntity_.ID)
@@ -29,47 +27,6 @@ public class JpaEmailVerificationChallengeRepository implements EmailVerificatio
 
     JpaEmailVerificationChallengeRepository(SpringDataEmailVerificationChallengeRepository challenges) {
         this.challenges = challenges;
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<VerificationChallenge> findLatestByEmailFingerprint(byte[] emailFingerprint) {
-        return challenges.findFirstByEmailFingerprintOrderByCreatedAtDesc(emailFingerprint)
-                .map(EmailVerificationChallengeEntity::toDomain);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<VerificationChallenge> findNewestByEmailFingerprintCreatedSince(
-            byte[] emailFingerprint,
-            Instant createdSince,
-            int limit
-    ) {
-        return findNewest(
-                EmailVerificationChallengeSpecifications.hasEmailFingerprint(emailFingerprint)
-                        .and(EmailVerificationChallengeSpecifications.startedAtOrAfter(createdSince)),
-                limit
-        );
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<VerificationChallenge> findNewestByRequesterFingerprintCreatedSince(
-            byte[] requesterFingerprint,
-            Instant createdSince,
-            int limit
-    ) {
-        return findNewest(
-                EmailVerificationChallengeSpecifications.hasRequesterFingerprint(requesterFingerprint)
-                        .and(EmailVerificationChallengeSpecifications.startedAtOrAfter(createdSince)),
-                limit
-        );
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<VerificationChallenge> findNewestCreatedSince(Instant createdSince, int limit) {
-        return findNewest(EmailVerificationChallengeSpecifications.startedAtOrAfter(createdSince), limit);
     }
 
     @Override
@@ -140,21 +97,6 @@ public class JpaEmailVerificationChallengeRepository implements EmailVerificatio
 
         challenges.deleteAllInBatch(candidates);
         return candidates.size();
-    }
-
-    private List<VerificationChallenge> findNewest(
-            Specification<EmailVerificationChallengeEntity> specification,
-            int limit
-    ) {
-        return challenges.findBy(
-                        specification,
-                        query -> query
-                                .sortBy(NEWEST_FIRST)
-                                .limit(limit)
-                                .all()
-                ).stream()
-                .map(EmailVerificationChallengeEntity::toDomain)
-                .toList();
     }
 
     /** {@code findById} takes the row lock; a row this transaction already locked is not read again. */
