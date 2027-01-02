@@ -13,7 +13,7 @@ import java.time.Instant;
 @Table(name = "oauth_clients", schema = "iam_session")
 public class OAuthClientEntity extends AbstractAssignedIdEntity<String> {
     @Id
-    @Column(length = 100)
+    @Column(length = 128)
     private String id;
 
     @Column(name = "client_id", nullable = false, length = 128)
@@ -51,6 +51,13 @@ public class OAuthClientEntity extends AbstractAssignedIdEntity<String> {
 
     @Column(name = "token_settings", nullable = false, columnDefinition = "text")
     private String tokenSettings;
+
+    @Column(name = "disabled_at")
+    private Instant disabledAt;
+
+    public void disabledAt(Instant value) {
+        disabledAt = value;
+    }
 
     @Version
     @Column(nullable = false)

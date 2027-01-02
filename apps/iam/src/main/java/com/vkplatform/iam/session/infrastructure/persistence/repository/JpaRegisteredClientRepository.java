@@ -1,5 +1,7 @@
 package com.vkplatform.iam.session.infrastructure.persistence.repository;
 
+import com.vkplatform.iam.session.application.port.out.OAuthClientRepository;
+import com.vkplatform.iam.session.domain.OAuthClient;
 import com.vkplatform.iam.session.infrastructure.persistence.entity.OAuthClientEntity;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
@@ -11,13 +13,14 @@ import org.springframework.stereotype.Repository;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
-import java.util.Comparator;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
-public class JpaRegisteredClientRepository implements RegisteredClientRepository {
+public class JpaRegisteredClientRepository implements RegisteredClientRepository, OAuthClientRepository {
     private final SpringDataOAuthClientRepository clients;
     private final OAuthJsonCodec json = new OAuthJsonCodec();
 
@@ -28,24 +31,88 @@ public class JpaRegisteredClientRepository implements RegisteredClientRepository
     @Override
     public void save(RegisteredClient client) {
         Assert.notNull(client, "registeredClient cannot be null");
-        clients.save(toEntity(client));
+        register(new OAuthClient(new OAuthClient.Profile(
+                client.getId(), client.getClientId(), client.getClientName(),
+                client.getClientAuthenticationMethods().stream().map(ClientAuthenticationMethod::getValue)
+                        .collect(Collectors.toSet()),
+                client.getAuthorizationGrantTypes().stream().map(AuthorizationGrantType::getValue)
+                        .collect(Collectors.toSet()),
+                client.getRedirectUris(), client.getPostLogoutRedirectUris(), client.getScopes(),
+                client.getClientSettings().getSettings(), client.getTokenSettings().getSettings()
+        ), client.getClientIdIssuedAt(), client.getClientSecret(), client.getClientSecretExpiresAt()));
     }
 
     @Override
     public RegisteredClient findById(String id) {
         Assert.hasText(id, "id cannot be empty");
-        return clients.findById(id).map(this::toObject).orElse(null);
+        return clients.findByIdAndDisabledAtIsNull(id).map(this::toObject).orElse(null);
     }
 
     @Override
     public RegisteredClient findByClientId(String clientId) {
         Assert.hasText(clientId, "clientId cannot be empty");
-        return clients.findByClientId(clientId).map(this::toObject).orElse(null);
+        return clients.findByClientIdAndDisabledAtIsNull(clientId).map(this::toObject).orElse(null);
     }
 
-    RegisteredClient findLockedByClientId(String clientId) {
-        Assert.hasText(clientId, "clientId cannot be empty");
-        return clients.findLockedByClientId(clientId).map(this::toObject).orElse(null);
+    @Override
+    public Optional<OAuthClient> findActive(String clientId) {
+        return clients.findByClientIdAndDisabledAtIsNull(clientId).map(this::toDomain);
+    }
+
+    @Override
+    public Optional<OAuthClient> lockActive(String clientId) {
+        return clients.findLockedByClientIdAndDisabledAtIsNull(clientId).map(this::toDomain);
+    }
+
+    @Override
+    public List<String> otherActiveIds(String prefix, String desiredId) {
+        return clients.findFirst100ByIdStartingWithAndIdNotAndDisabledAtIsNullOrderById(prefix, desiredId)
+                .stream().map(SpringDataOAuthClientRepository.ClientId::getId).toList();
+    }
+
+    @Override
+    public void disable(String id, Instant disabledAt) {
+        OAuthClientEntity row = clients.getReferenceById(id);
+        row.disabledAt(disabledAt);
+        row.clientSecret(null);
+        row.clientSecretExpiresAt(null);
+    }
+
+    @Override
+    public void changeSecret(String id, String encodedSecret, Instant expiresAt) {
+        OAuthClientEntity row = clients.getReferenceById(id);
+        row.clientSecret(encodedSecret);
+        row.clientSecretExpiresAt(expiresAt);
+    }
+
+    @Override
+    public void register(OAuthClient client) {
+        OAuthClient.Profile profile = client.profile();
+        OAuthClientEntity row = clients.findById(profile.id()).orElseGet(OAuthClientEntity::new);
+        row.id(profile.id());
+        row.clientId(profile.clientId());
+        row.clientName(profile.name());
+        row.clientIdIssuedAt(client.issuedAt());
+        row.clientSecret(client.encodedSecret());
+        row.clientSecretExpiresAt(client.expiresAt());
+        row.clientAuthenticationMethods(valuesOfStrings(profile.methods()));
+        row.authorizationGrantTypes(valuesOfStrings(profile.grants()));
+        row.redirectUris(valuesOfStrings(profile.redirects()));
+        row.postLogoutRedirectUris(valuesOfStrings(profile.logoutRedirects()));
+        row.scopes(valuesOfStrings(profile.scopes()));
+        row.clientSettings(json.writeMap(profile.clientSettings()));
+        row.tokenSettings(json.writeMap(profile.tokenSettings()));
+        row.disabledAt(null);
+        clients.save(row);
+    }
+
+    private OAuthClient toDomain(OAuthClientEntity row) {
+        OAuthClient.Profile profile = new OAuthClient.Profile(
+                row.getId(), row.clientId(), row.clientName(), values(row.clientAuthenticationMethods()),
+                values(row.authorizationGrantTypes()), values(row.redirectUris()), values(row.postLogoutRedirectUris()),
+                values(row.scopes()), json.readMap(row.clientSettings()), json.readMap(row.tokenSettings())
+        );
+        return new OAuthClient(profile, row.clientIdIssuedAt(), row.clientSecret(), row.clientSecretExpiresAt());
     }
 
     void flush() {
@@ -71,39 +138,12 @@ public class JpaRegisteredClientRepository implements RegisteredClientRepository
         return builder.build();
     }
 
-    private OAuthClientEntity toEntity(RegisteredClient client) {
-        OAuthClientEntity entity = clients.findById(client.getId()).orElseGet(OAuthClientEntity::new);
-        entity.id(client.getId());
-        entity.clientId(client.getClientId());
-        entity.clientIdIssuedAt(client.getClientIdIssuedAt());
-        entity.clientSecret(client.getClientSecret());
-        entity.clientSecretExpiresAt(client.getClientSecretExpiresAt());
-        entity.clientName(client.getClientName());
-        entity.clientAuthenticationMethods(values(client.getClientAuthenticationMethods()));
-        entity.authorizationGrantTypes(values(client.getAuthorizationGrantTypes()));
-        entity.redirectUris(valuesOfStrings(client.getRedirectUris()));
-        entity.postLogoutRedirectUris(valuesOfStrings(client.getPostLogoutRedirectUris()));
-        entity.scopes(valuesOfStrings(client.getScopes()));
-        entity.clientSettings(json.writeMap(client.getClientSettings().getSettings()));
-        entity.tokenSettings(json.writeMap(client.getTokenSettings().getSettings()));
-        return entity;
-    }
-
     private static Set<String> values(String value) {
         return value == null ? Set.of() : StringUtils.commaDelimitedListToSet(value);
     }
 
-    private static String values(Set<?> values) {
-        List<String> result = new ArrayList<>(values.size());
-        values.forEach(value -> result.add(value instanceof ClientAuthenticationMethod method
-                ? method.getValue()
-                : ((AuthorizationGrantType) value).getValue()));
-        result.sort(Comparator.naturalOrder());
-        return StringUtils.collectionToCommaDelimitedString(result);
-    }
-
     private static String valuesOfStrings(Set<String> values) {
-        return values.stream().sorted().collect(java.util.stream.Collectors.joining(","));
+        return values.stream().sorted().collect(Collectors.joining(","));
     }
 
     private static ClientAuthenticationMethod authenticationMethod(String value) {

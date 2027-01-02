@@ -1,16 +1,17 @@
-package com.vkplatform.iam.session.infrastructure.persistence.repository;
+package com.vkplatform.iam.session.application.service;
 
 import com.vkplatform.iam.session.api.OAuthClientOperations;
 import com.vkplatform.iam.session.api.command.OperatorContext;
 import com.vkplatform.iam.session.api.command.RotateOAuthClientSecret;
 import com.vkplatform.iam.session.api.result.OAuthClientSecretRotation;
+import com.vkplatform.iam.session.application.port.out.OAuthClientEventRepository;
+import com.vkplatform.iam.session.application.port.out.OAuthClientOperationGuardRepository;
+import com.vkplatform.iam.session.application.port.out.OAuthClientRepository;
+import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository;
+import com.vkplatform.iam.session.application.port.out.OperatorOperationRepository.CompletedOperation;
+import com.vkplatform.iam.session.domain.OAuthClient;
 import com.vkplatform.iam.session.domain.OAuthClientEventType;
-import com.vkplatform.iam.session.infrastructure.persistence.entity.OAuthClientEventEntity;
-import com.vkplatform.iam.session.infrastructure.persistence.entity.OperatorOperationEntity;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
-import org.springframework.stereotype.Component;
+import com.vkplatform.iam.session.domain.OAuthClientSecret;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -21,34 +22,33 @@ import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
-@Component
-@ConditionalOnProperty(name = "iam.oauth.enabled", havingValue = "true")
-public class JpaOAuthClientCredentialService implements OAuthClientOperations {
+public class OAuthClientCredentialService implements OAuthClientOperations {
     private static final short OPERATION_GUARD_ID = 1;
     private static final String ROTATE = "rotate-oauth-client-secret";
 
-    private final SpringDataOAuthClientOperationGuardRepository guard;
-    private final JpaRegisteredClientRepository clients;
-    private final SpringDataOAuthClientEventRepository events;
-    private final SpringDataOperatorOperationRepository operations;
-    private final PasswordEncoder passwordEncoder;
+    private final OAuthClientOperationGuardRepository guard;
+    private final OAuthClientRepository clients;
+    private final OAuthClientEventRepository events;
+    private final OperatorOperationRepository operations;
+    private final UnaryOperator<String> encodeSecret;
     private final Clock clock;
 
-    JpaOAuthClientCredentialService(
-            SpringDataOAuthClientOperationGuardRepository guard,
-            JpaRegisteredClientRepository clients,
-            SpringDataOAuthClientEventRepository events,
-            SpringDataOperatorOperationRepository operations,
-            PasswordEncoder passwordEncoder,
+    public OAuthClientCredentialService(
+            OAuthClientOperationGuardRepository guard,
+            OAuthClientRepository clients,
+            OAuthClientEventRepository events,
+            OperatorOperationRepository operations,
+            UnaryOperator<String> encodeSecret,
             Clock clock
     ) {
-        this.guard = guard;
-        this.clients = clients;
-        this.events = events;
-        this.operations = operations;
-        this.passwordEncoder = passwordEncoder;
-        this.clock = clock;
+        this.guard = Objects.requireNonNull(guard);
+        this.clients = Objects.requireNonNull(clients);
+        this.events = Objects.requireNonNull(events);
+        this.operations = Objects.requireNonNull(operations);
+        this.encodeSecret = Objects.requireNonNull(encodeSecret);
+        this.clock = Objects.requireNonNull(clock);
     }
 
     @Override
@@ -58,8 +58,8 @@ public class JpaOAuthClientCredentialService implements OAuthClientOperations {
         String clientId = command.clientId().strip();
         Instant expiresAt = toDatabasePrecision(command.expiresAt());
         byte[] fingerprint = fingerprint(clientId, command.newSecret(), expiresAt);
-        lockOperations();
-        OperatorOperationEntity previous = operations.findById(
+        guard.lock(OPERATION_GUARD_ID);
+        CompletedOperation previous = operations.find(
                 command.operator().operationId()
         ).orElse(null);
         if (previous != null) {
@@ -74,40 +74,16 @@ public class JpaOAuthClientCredentialService implements OAuthClientOperations {
         if (expiresAt != null && !expiresAt.isAfter(now)) {
             throw new IllegalArgumentException("OAuth client credential expiry must be in the future");
         }
-        RegisteredClient current = clients.findLockedByClientId(clientId);
-        if (current == null) {
-            throw new IllegalArgumentException("OAuth client was not found");
-        }
-        RegisteredClient changed = RegisteredClient.from(current)
-                .clientSecret(passwordEncoder.encode(command.newSecret()))
-                .clientSecretExpiresAt(expiresAt)
-                .build();
-        clients.save(changed);
-        events.save(new OAuthClientEventEntity(
-                UUID.randomUUID(),
-                changed.getId(),
-                OAuthClientEventType.CREDENTIAL_ROTATED,
-                command.operator().actorId(),
-                command.operator().operationId(),
-                now
-        ));
-        operations.save(new OperatorOperationEntity(
-                command.operator().operationId(),
-                ROTATE,
-                command.operator().actorId(),
-                clientId,
-                null,
-                null,
-                fingerprint,
-                expiresAt,
-                now
+        OAuthClient current = clients.lockActive(clientId)
+                .orElseThrow(() -> new IllegalArgumentException("OAuth client was not found"));
+        String id = current.profile().id();
+        clients.changeSecret(id, encodeSecret.apply(command.newSecret()), expiresAt);
+        events.append(UUID.randomUUID(), id, OAuthClientEventType.CREDENTIAL_ROTATED, command.operator(), now);
+        operations.record(new CompletedOperation(
+                command.operator().operationId(), ROTATE, command.operator().actorId(), clientId,
+                null, null, now, fingerprint, expiresAt
         ));
         return new OAuthClientSecretRotation(clientId, now, expiresAt);
-    }
-
-    private void lockOperations() {
-        guard.findLockedById(OPERATION_GUARD_ID)
-                .orElseThrow(() -> new IllegalStateException("OAuth client operation guard is missing"));
     }
 
     private static void validate(RotateOAuthClientSecret command) {
@@ -115,15 +91,13 @@ public class JpaOAuthClientCredentialService implements OAuthClientOperations {
         Objects.requireNonNull(command.operator());
         if (command.clientId() == null
                 || !command.clientId().matches("[A-Za-z0-9._:-]{1,128}")
-                || command.newSecret() == null
-                || command.newSecret().length() < 32
-                || command.newSecret().length() > 256) {
+                || !OAuthClientSecret.valid(command.newSecret())) {
             throw new IllegalArgumentException("OAuth client credential rotation is invalid");
         }
     }
 
     private static void validateRetry(
-            OperatorOperationEntity previous,
+            CompletedOperation previous,
             OperatorContext context,
             String clientId,
             byte[] fingerprint

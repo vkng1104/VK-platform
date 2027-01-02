@@ -207,7 +207,9 @@ public class JpaOAuth2AuthorizationService implements OAuth2AuthorizationService
         if (sessionId == null) {
             throw new IllegalStateException("OAuth browser session is missing");
         }
-        if (!tokenLifecycle.lockUsableSession(sessionId, accountId(principalName), clientId(registeredClientId))) {
+        RegisteredClient client = clients.findById(registeredClientId);
+        if (client == null
+                || !tokenLifecycle.lockUsableSession(sessionId, accountId(principalName), client.getClientId())) {
             throw new IllegalStateException("OAuth browser session is unavailable");
         }
     }
@@ -216,16 +218,18 @@ public class JpaOAuth2AuthorizationService implements OAuth2AuthorizationService
         if (entity.invalidatedAt() != null) {
             return false;
         }
+        RegisteredClient client = clients.findById(entity.registeredClientId());
+        if (client == null) {
+            return false;
+        }
         if (isClientCredentials(entity)) {
-            RegisteredClient client = clients.findById(entity.registeredClientId());
-            return client != null
-                    && client.getAuthorizationGrantTypes().contains(AuthorizationGrantType.CLIENT_CREDENTIALS)
+            return client.getAuthorizationGrantTypes().contains(AuthorizationGrantType.CLIENT_CREDENTIALS)
                     && client.getClientId().equals(entity.principalName());
         }
         return tokenLifecycle.isSessionUsable(
                 entity.sessionId(),
                 accountId(entity.principalName()),
-                clientId(entity.registeredClientId())
+                client.getClientId()
         );
     }
 
@@ -392,14 +396,6 @@ public class JpaOAuth2AuthorizationService implements OAuth2AuthorizationService
             )));
         }
         return builder.build();
-    }
-
-    private String clientId(String registeredClientId) {
-        RegisteredClient client = clients.findById(registeredClientId);
-        if (client == null) {
-            throw new DataRetrievalFailureException("OAuth registered client is missing");
-        }
-        return client.getClientId();
     }
 
     private static UUID sessionId(OAuth2Authorization authorization) {

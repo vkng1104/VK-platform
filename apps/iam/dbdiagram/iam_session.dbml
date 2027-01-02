@@ -50,6 +50,7 @@ Table iam_session.oauth_authorizations {
     - oauth_authorizations_code_digest_check: CHECK (authorization_code_digest IS NULL OR octet_length(authorization_code_digest) = 32)
     - oauth_authorizations_code_tuple_check: CHECK (authorization_code_digest IS NULL AND authorization_code_issued_at IS NULL AND authorization_code_expires_at IS NULL AND authorization_code_metadata_json IS NULL OR authorization_code_digest IS NOT NULL AND authorization_code_issued_at IS NOT NULL AND authorization_code_expires_at > authorization_code_issued_at AND authorization_code_metadata_json IS NOT NULL)
     - oauth_authorizations_grant_check: CHECK (authorization_grant_type::text = ANY (ARRAY['authorization_code'::character varying, 'client_credentials'::character varying]::text[]))
+    - oauth_authorizations_grant_session_check: CHECK ((authorization_grant_type::text = 'authorization_code'::text) = (session_id IS NOT NULL))
     - oauth_authorizations_invalidation_check: CHECK (invalidated_at IS NULL AND invalidation_reason IS NULL OR invalidated_at IS NOT NULL AND invalidation_reason IS NOT NULL)
     - oauth_authorizations_invalidation_reason_check: CHECK (invalidation_reason IS NULL OR (invalidation_reason::text = ANY (ARRAY['authorization_removed'::character varying, 'logout'::character varying, 'user_request'::character varying, 'all_sessions_revoked'::character varying, 'account_state_changed'::character varying, 'refresh_token_reused'::character varying, 'expired'::character varying]::text[])))
     - oauth_authorizations_principal_check: CHECK (principal_name::text <> ''::text AND principal_name::text = btrim(principal_name::text))
@@ -62,7 +63,7 @@ Table iam_session.oauth_authorizations {
 
 Table iam_session.oauth_client_events {
   id uuid [pk]
-  registered_client_id varchar(100) [not null]
+  registered_client_id varchar(128) [not null]
   event_type varchar(32) [not null]
   actor_id varchar(128) [not null]
   operation_id varchar(128) [not null]
@@ -76,7 +77,7 @@ Table iam_session.oauth_client_events {
   Note: '''
     Checks:
     - oauth_client_events_context_check: CHECK (actor_id::text <> ''::text AND actor_id::text = btrim(actor_id::text) AND operation_id::text <> ''::text AND operation_id::text = btrim(operation_id::text))
-    - oauth_client_events_type_check: CHECK (event_type::text = ANY (ARRAY['registered'::character varying, 'reconciled'::character varying, 'credential_rotated'::character varying]::text[]))
+    - oauth_client_events_type_check: CHECK (event_type::text = ANY (ARRAY['registered'::character varying, 'reconciled'::character varying, 'credential_rotated'::character varying, 'disabled'::character varying]::text[]))
   '''
 }
 
@@ -90,7 +91,7 @@ Table iam_session.oauth_client_operation_guard {
 }
 
 Table iam_session.oauth_clients {
-  id varchar(100) [pk]
+  id varchar(128) [pk]
   client_id varchar(128) [not null]
   client_id_issued_at timestamptz [not null]
   client_secret varchar(512)
@@ -103,16 +104,18 @@ Table iam_session.oauth_clients {
   scopes varchar(1000) [not null]
   client_settings text [not null]
   token_settings text [not null]
+  disabled_at timestamptz
   version bigint [not null, default: 0]
 
   Indexes {
-    client_id [unique, name: 'oauth_clients_client_id_unique']
+    client_id [unique, name: 'oauth_clients_active_client_id_idx', note: 'WHERE (disabled_at IS NULL)']
     client_secret_expires_at [name: 'oauth_clients_secret_expiry_idx', note: 'WHERE (client_secret_expires_at IS NOT NULL)']
   }
 
   Note: '''
     Checks:
     - oauth_clients_client_id_check: CHECK (client_id::text <> ''::text AND client_id::text = btrim(client_id::text))
+    - oauth_clients_disabled_credentials_check: CHECK (disabled_at IS NULL OR client_secret IS NULL AND client_secret_expires_at IS NULL)
     - oauth_clients_grants_check: CHECK (authorization_grant_types::text <> ''::text)
     - oauth_clients_id_check: CHECK (id::text <> ''::text AND id::text = btrim(id::text))
     - oauth_clients_methods_check: CHECK (client_authentication_methods::text <> ''::text)

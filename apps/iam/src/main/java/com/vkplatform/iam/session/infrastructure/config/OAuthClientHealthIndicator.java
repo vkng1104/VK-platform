@@ -19,10 +19,19 @@ public final class OAuthClientHealthIndicator implements HealthIndicator {
     public Health health() {
         OAuthClientReadiness.Readiness readiness = clients.readiness();
         if (!readiness.ready()) {
-            return Health.down()
+            String action = switch (readiness.reason()) {
+                case "oauth_client_secret_expired" -> "rotate_oauth_client_secret";
+                case "oauth_client_state_unavailable" -> "check_oauth_client_persistence";
+                case "oauth_client_secret_missing" -> "reconcile_with_bootstrap_credentials";
+                default -> "run_explicit_oauth_client_reconciliation";
+            };
+            Health.Builder health = Health.down()
                     .withDetail("reason", readiness.reason())
-                    .withDetail("action", "run_explicit_oauth_client_reconciliation")
-                    .build();
+                    .withDetail("action", action);
+            if (readiness.clientId() != null) {
+                health.withDetail("client_id", readiness.clientId());
+            }
+            return health.build();
         }
         return Health.up().build();
     }

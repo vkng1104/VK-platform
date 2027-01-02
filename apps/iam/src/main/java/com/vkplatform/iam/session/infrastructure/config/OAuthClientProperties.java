@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
+import com.vkplatform.iam.session.domain.OAuthClient;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Instant;
@@ -27,6 +28,10 @@ public record OAuthClientProperties(
 
     public OAuthClientProperties {
         requireToken(serviceClientId, "IAM_SERVICE_CLIENT_ID");
+        if (serviceClientId.length() > OAuthClient.MAX_CLIENT_ID_LENGTH) {
+            throw new IllegalStateException("IAM_SERVICE_CLIENT_ID must not be longer than "
+                    + OAuthClient.MAX_CLIENT_ID_LENGTH + " characters");
+        }
         requireToken(serviceAudience, "IAM_OAUTH_SERVICE_AUDIENCE");
         if (!parseScopes(serviceScopes).equals(REQUIRED_SERVICE_SCOPES)) {
             throw new IllegalStateException(

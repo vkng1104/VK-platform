@@ -135,6 +135,16 @@ paths:
               additionalProperties: false
               required:
                 - grant_type
+              if:
+                properties:
+                  grant_type:
+                    const: client_credentials
+              then:
+                required:
+                  - scope
+                properties:
+                  scope:
+                    pattern: '\S'
               properties:
                 grant_type:
                   type: string

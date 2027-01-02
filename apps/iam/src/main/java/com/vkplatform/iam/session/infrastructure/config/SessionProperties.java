@@ -1,5 +1,6 @@
 package com.vkplatform.iam.session.infrastructure.config;
 
+import com.vkplatform.iam.session.domain.OAuthClientSecret;
 import com.vkplatform.iam.session.domain.SessionPolicy;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -19,8 +20,8 @@ public record SessionProperties(
     public SessionProperties {
         if (enabled) {
             new SessionPolicy(bffClientId, absoluteTtl);
-            if (bffClientSecret == null || bffClientSecret.length() < 32) {
-                throw new IllegalStateException("IAM_BFF_CLIENT_SECRET must contain at least 32 characters");
+            if (!OAuthClientSecret.valid(bffClientSecret)) {
+                throw new IllegalStateException("IAM_BFF_CLIENT_SECRET must contain 32 to 72 UTF-8 bytes");
             }
             if (bffOrigin == null || !bffOrigin.isAbsolute() || bffOrigin.getHost() == null
                     || bffOrigin.getQuery() != null || bffOrigin.getFragment() != null

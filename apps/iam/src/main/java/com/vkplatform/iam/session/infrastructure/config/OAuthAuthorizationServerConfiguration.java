@@ -9,7 +9,12 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.oauth2.server.authorization.OAuth2AuthorizationServerConfigurer;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationToken;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationValidator;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
@@ -47,6 +52,10 @@ public class OAuthAuthorizationServerConfiguration {
                         .registeredClientRepository(clients)
                         .authorizationService(authorizations)
                         .authorizationServerSettings(settings)
+                        .tokenEndpoint(endpoint -> endpoint.authenticationProviders(providers -> providers.stream()
+                                .filter(OAuth2ClientCredentialsAuthenticationProvider.class::isInstance)
+                                .map(OAuth2ClientCredentialsAuthenticationProvider.class::cast)
+                                .forEach(OAuthAuthorizationServerConfiguration::requireExplicitScope)))
                 )
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/.well-known/oauth-authorization-server").permitAll()
@@ -69,6 +78,15 @@ public class OAuthAuthorizationServerConfiguration {
                         SecurityContextHolderFilter.class
                 );
         return http.build();
+    }
+
+    private static void requireExplicitScope(OAuth2ClientCredentialsAuthenticationProvider provider) {
+        provider.setAuthenticationValidator(new OAuth2ClientCredentialsAuthenticationValidator().andThen(context -> {
+            OAuth2ClientCredentialsAuthenticationToken grant = context.getAuthentication();
+            if (grant.getScopes().isEmpty()) {
+                throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_SCOPE);
+            }
+        }));
     }
 
     @Bean

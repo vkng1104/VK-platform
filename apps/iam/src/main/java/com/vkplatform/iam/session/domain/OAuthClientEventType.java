@@ -1,6 +1,7 @@
 package com.vkplatform.iam.session.domain;
 
 public enum OAuthClientEventType {
+    DISABLED("disabled"),
     REGISTERED("registered"),
     RECONCILED("reconciled"),
     CREDENTIAL_ROTATED("credential_rotated");

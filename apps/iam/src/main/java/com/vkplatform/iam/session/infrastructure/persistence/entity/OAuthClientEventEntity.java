@@ -18,7 +18,7 @@ public class OAuthClientEventEntity extends AbstractAssignedIdEntity<UUID> {
     @Id
     private UUID id;
 
-    @Column(name = "registered_client_id", nullable = false, length = 100)
+    @Column(name = "registered_client_id", nullable = false, length = 128)
     private String registeredClientId;
 
     @Column(name = "event_type", nullable = false, length = 32)
