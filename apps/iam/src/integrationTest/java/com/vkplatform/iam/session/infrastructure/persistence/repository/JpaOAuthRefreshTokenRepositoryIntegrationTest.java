@@ -73,6 +73,14 @@ class JpaOAuthRefreshTokenRepositoryIntegrationTest {
                 timestamp(NOW.plusSeconds(3600))
         );
         jdbcTemplate.update("""
+                INSERT INTO iam_session.oauth_clients (
+                    id, client_id, client_id_issued_at, client_name, client_authentication_methods,
+                    authorization_grant_types, scopes, client_settings, token_settings
+                ) VALUES ('bff:vk-platform-bff', 'vk-platform-bff', ?, 'Test BFF',
+                          'client_secret_basic', 'authorization_code,refresh_token', 'api.access', '{}', '{}')
+                ON CONFLICT (id) DO NOTHING
+                """, timestamp(NOW));
+        jdbcTemplate.update("""
                 INSERT INTO iam_session.oauth_authorizations (
                     id, registered_client_id, principal_name, session_id,
                     authorization_grant_type, authorized_scopes, attributes_json

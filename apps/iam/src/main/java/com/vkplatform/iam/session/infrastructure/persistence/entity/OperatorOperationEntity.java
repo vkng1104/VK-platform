@@ -31,6 +31,12 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
     @Column(name = "result_count")
     private Integer resultCount;
 
+    @Column(name = "request_fingerprint")
+    private byte[] requestFingerprint;
+
+    @Column(name = "result_timestamp")
+    private Instant resultTimestamp;
+
     @Column(name = "completed_at", nullable = false)
     private Instant completedAt;
 
@@ -45,6 +51,8 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
         resultKeyId = operation.resultKeyId();
         resultCount = operation.resultCount();
         completedAt = operation.completedAt();
+        requestFingerprint = operation.requestFingerprint();
+        resultTimestamp = operation.resultTimestamp();
     }
 
     @Override
@@ -54,7 +62,8 @@ public class OperatorOperationEntity extends AbstractAssignedIdEntity<String> {
 
     public CompletedOperation toDomain() {
         return new CompletedOperation(
-                operationId, operationType, actorId, targetId, resultKeyId, resultCount, completedAt
+                operationId, operationType, actorId, targetId, resultKeyId, resultCount, completedAt,
+                requestFingerprint, resultTimestamp
         );
     }
 }

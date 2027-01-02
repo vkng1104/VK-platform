@@ -14,18 +14,30 @@ import java.util.UUID;
 final class OAuthTokenClaimsCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
     private final OAuthTokenLifecycleService tokenLifecycle;
     private final OAuthAuthorizationProperties properties;
+    private final OAuthClientProperties clients;
 
     OAuthTokenClaimsCustomizer(
             OAuthTokenLifecycleService tokenLifecycle,
-            OAuthAuthorizationProperties properties
+            OAuthAuthorizationProperties properties,
+            OAuthClientProperties clients
     ) {
         this.tokenLifecycle = tokenLifecycle;
         this.properties = properties;
+        this.clients = clients;
     }
 
     @Override
     public void customize(JwtEncodingContext context) {
         if (!OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
+            return;
+        }
+        if (org.springframework.security.oauth2.core.AuthorizationGrantType.CLIENT_CREDENTIALS
+                .equals(context.getAuthorizationGrantType())) {
+            String clientId = context.getRegisteredClient().getClientId();
+            context.getClaims()
+                    .subject(clientId)
+                    .audience(List.of(clients.serviceAudience()))
+                    .claim("client_id", clientId);
             return;
         }
         Authentication principal = context.getPrincipal();

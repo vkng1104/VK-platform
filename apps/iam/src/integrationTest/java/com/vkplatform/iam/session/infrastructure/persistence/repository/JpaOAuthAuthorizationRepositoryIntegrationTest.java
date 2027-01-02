@@ -40,6 +40,7 @@ class JpaOAuthAuthorizationRepositoryIntegrationTest {
         jdbcTemplate.update("DELETE FROM iam_identity.verification_grants");
         jdbcTemplate.update("DELETE FROM iam_identity.login_identities");
         jdbcTemplate.update("DELETE FROM iam_identity.accounts");
+        insertBffClient();
         jdbcTemplate.update("""
                 INSERT INTO iam_identity.accounts (
                     id, status, token_not_before, version, created_at, updated_at
@@ -99,6 +100,24 @@ class JpaOAuthAuthorizationRepositoryIntegrationTest {
                 "invalidation_reason",
                 "version"
         );
+    }
+
+    @Test
+    void databaseTiesUserGrantsToASessionAndServiceGrantsToNone() {
+        String insert = """
+                INSERT INTO iam_session.oauth_authorizations (
+                    id, registered_client_id, principal_name, session_id,
+                    authorization_grant_type, authorized_scopes, attributes_json
+                ) VALUES (?, 'bff:vk-platform-bff', 'principal', ?, ?, 'api.access', '{}')
+                """;
+
+        assertThatThrownBy(() -> jdbcTemplate.update(insert, "user-without-session", null, "authorization_code"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("oauth_authorizations_grant_session_check");
+        assertThatThrownBy(() -> jdbcTemplate.update(insert, "service-with-session", SESSION_ID, "client_credentials"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("oauth_authorizations_grant_session_check");
+        assertThat(jdbcTemplate.update(insert, "service", null, "client_credentials")).isOne();
     }
 
     @Test
@@ -197,6 +216,21 @@ class JpaOAuthAuthorizationRepositoryIntegrationTest {
                 timestamp(NOW),
                 timestamp(NOW.plusSeconds(300))
         );
+    }
+
+    private void insertBffClient() {
+        jdbcTemplate.update("""
+                INSERT INTO iam_session.oauth_clients (
+                    id, client_id, client_id_issued_at, client_secret, client_name,
+                    client_authentication_methods, authorization_grant_types,
+                    redirect_uris, post_logout_redirect_uris, scopes,
+                    client_settings, token_settings, version
+                ) VALUES (
+                    'bff:vk-platform-bff', 'vk-platform-bff', ?, '{noop}test-secret',
+                    'Test BFF', 'client_secret_basic', 'authorization_code,refresh_token',
+                    'https://web.example.test/callback', '', 'api.access', '{}', '{}', 0
+                ) ON CONFLICT (id) DO NOTHING
+                """, timestamp(NOW));
     }
 
     private void insertSession(UUID sessionId) {
