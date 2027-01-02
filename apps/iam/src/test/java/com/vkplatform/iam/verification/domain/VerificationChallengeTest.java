@@ -14,13 +14,11 @@ class VerificationChallengeTest {
     @Test
     void protectsStoredDigestAndFingerprintArraysFromMutation() {
         byte[] emailFingerprint = bytes(1);
-        byte[] requesterFingerprint = bytes(2);
         byte[] otpDigest = bytes(3);
         VerificationChallenge challenge = VerificationChallenge.pending(
                 UUID.randomUUID(),
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 emailFingerprint,
-                requesterFingerprint,
                 otpDigest,
                 5,
                 Instant.parse("2026-10-08T02:05:00Z"),
@@ -29,14 +27,11 @@ class VerificationChallengeTest {
         );
 
         emailFingerprint[0] = 9;
-        requesterFingerprint[0] = 9;
         otpDigest[0] = 9;
         challenge.emailFingerprint()[1] = 9;
-        challenge.requesterFingerprint()[1] = 9;
         challenge.otpDigest()[1] = 9;
 
         assertThat(challenge.emailFingerprint()).containsOnly((byte) 1);
-        assertThat(challenge.requesterFingerprint()).containsOnly((byte) 2);
         assertThat(challenge.otpDigest()).containsOnly((byte) 3);
     }
 
@@ -49,17 +44,6 @@ class VerificationChallengeTest {
         assertThat(challenge.sentAt()).isNull();
         assertThat(challenge.verifiedAt()).isNull();
         assertThat(challenge.invalidatedAt()).isNull();
-        assertThat(VerificationChallenge.pending(
-                UUID.randomUUID(),
-                VerificationPurpose.SIGN_IN,
-                bytes(1),
-                null,
-                bytes(3),
-                5,
-                NOW.plusSeconds(300),
-                NOW.plusSeconds(60),
-                NOW
-        ).requesterFingerprint()).isNull();
     }
 
     @Test
@@ -93,7 +77,6 @@ class VerificationChallengeTest {
                 UUID.randomUUID(),
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 bytes(1),
-                bytes(2),
                 bytes(3),
                 maxAttempts,
                 NOW.plusSeconds(300),

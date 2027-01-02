@@ -17,7 +17,6 @@ import com.vkplatform.iam.identity.domain.IdentityPolicy;
 import com.vkplatform.iam.verification.api.EmailVerificationOperations;
 import com.vkplatform.iam.verification.domain.VerificationFailure;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.service.EmailVerificationService;
@@ -287,7 +286,6 @@ class PasswordlessIdentityTransactionIntegrationTest {
         @Bean
         EmailVerificationOperations transactionTestVerificationOperations(
                 EmailVerificationChallengeRepository challenges,
-                EmailVerificationOperationGuardRepository operationGuards,
                 PlatformTransactionManager transactionManager,
                 Clock clock,
                 VerificationPolicy policy
@@ -311,7 +309,6 @@ class PasswordlessIdentityTransactionIntegrationTest {
             };
             return new EmailVerificationService(
                     challenges,
-                    operationGuards,
                     (startId, emailFingerprint, requesterFingerprint) -> Optional.empty(),
                     new TransactionTemplate(transactionManager),
                     (recipient, code, expiresAt) -> {
@@ -380,7 +377,6 @@ class PasswordlessIdentityTransactionIntegrationTest {
                 challengeId,
                 VerificationPurpose.SIGN_IN,
                 bytes(23),
-                bytes(24),
                 bytes(25),
                 maxAttempts,
                 NOW.plusSeconds(300),

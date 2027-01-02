@@ -1,5 +1,6 @@
 package com.vkplatform.iam.verification.infrastructure.persistence.repository;
 
+import com.vkplatform.iam.verification.application.port.out.ActiveChallengeExistsException;
 import com.vkplatform.iam.verification.domain.EmailDeliveryStatus;
 import com.vkplatform.iam.verification.domain.VerificationChallenge;
 import com.vkplatform.iam.verification.domain.VerificationPurpose;
@@ -26,6 +27,9 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,19 +75,18 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
                 String.class
         )).isNull();
 
-        VerificationChallenge invalid = pending(bytes(55), bytes(56), new byte[31], NOW);
+        VerificationChallenge invalid = pending(bytes(55), new byte[31], NOW);
         assertThatThrownBy(() -> repository.create(invalid))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
     void createsAChallengeAndFindsItLocked() {
-        VerificationChallenge restricted = pending(bytes(1), bytes(2), bytes(3), NOW);
+        VerificationChallenge restricted = pending(bytes(1), bytes(3), NOW);
         VerificationChallenge signIn = VerificationChallenge.pending(
                 UUID.randomUUID(),
                 VerificationPurpose.SIGN_IN,
                 bytes(4),
-                null,
                 bytes(5),
                 5,
                 NOW.plusSeconds(300),
@@ -104,17 +107,12 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
         assertThat(text("purpose", signIn.id())).isEqualTo("sign_in");
         assertThat(text("delivery_status", restricted.id())).isEqualTo("pending");
         assertThat(integer("attempt_count", restricted.id())).isZero();
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT requester_fingerprint FROM iam_identity.email_verification_challenges WHERE id = ?",
-                byte[].class,
-                signIn.id()
-        )).isNull();
         assertThat(repository.findLockedById(UUID.randomUUID())).isEmpty();
     }
 
     @Test
     void locksTheChallengeUntilTheTransactionEnds() throws Exception {
-        VerificationChallenge challenge = pending(bytes(6), bytes(7), bytes(8), NOW);
+        VerificationChallenge challenge = pending(bytes(6), bytes(8), NOW);
         repository.create(challenge);
 
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
@@ -128,10 +126,9 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
     }
 
     @Test
-    void invalidatesOnlyTheEmailsActiveChallengesOfThePurpose() {
+    void invalidatesOnlyTheEmailsActiveChallengeOfThePurpose() {
         byte[] email = bytes(61);
         Instant earlier = NOW.minus(Duration.ofMinutes(4));
-        VerificationChallenge active = pending(email, null, bytes(62), NOW.minus(Duration.ofMinutes(5)));
         VerificationChallenge sentActive = stored(
                 email, VerificationPurpose.RESTRICTED_RESOURCE_ACCESS, earlier, EmailDeliveryStatus.SENT, null, null
         );
@@ -144,17 +141,16 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
         VerificationChallenge otherPurpose = stored(
                 email, VerificationPurpose.SIGN_IN, earlier, EmailDeliveryStatus.SENT, null, null
         );
-        VerificationChallenge otherEmail = pending(bytes(63), null, bytes(64), earlier);
+        VerificationChallenge otherEmail = pending(bytes(63), bytes(64), earlier);
         for (VerificationChallenge challenge : List.of(
-                active, sentActive, verified, alreadyInvalidated, otherPurpose, otherEmail
+                sentActive, verified, alreadyInvalidated, otherPurpose, otherEmail
         )) {
             repository.create(challenge);
         }
 
         int invalidated = repository.invalidateActive(email, VerificationPurpose.RESTRICTED_RESOURCE_ACCESS, NOW);
 
-        assertThat(invalidated).isEqualTo(2);
-        assertThat(timestamp("invalidated_at", active.id())).isEqualTo(NOW);
+        assertThat(invalidated).isEqualTo(1);
         assertThat(timestamp("invalidated_at", sentActive.id())).isEqualTo(NOW);
         assertThat(timestamp("invalidated_at", verified.id())).isNull();
         assertThat(timestamp("invalidated_at", alreadyInvalidated.id())).isEqualTo(earlier);
@@ -165,10 +161,44 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
     }
 
     @Test
+    void allowsOneActiveChallengePerEmailAndPurpose() {
+        repository.create(pending(bytes(65), bytes(66), NOW));
+
+        assertThatThrownBy(() -> repository.create(pending(bytes(65), bytes(67), NOW)))
+                .isInstanceOf(ActiveChallengeExistsException.class);
+
+        repository.invalidateActive(bytes(65), VerificationPurpose.RESTRICTED_RESOURCE_ACCESS, NOW);
+        repository.create(pending(bytes(65), bytes(67), NOW));
+        assertThat(challengeIds()).hasSize(2);
+    }
+
+    @Test
+    void cleanupSkipsAChallengeThatIsInUseInsteadOfWaiting() throws Exception {
+        Instant old = NOW.minus(Duration.ofDays(3));
+        VerificationChallenge inUse = pending(bytes(68), bytes(66), old);
+        VerificationChallenge free = pending(bytes(69), bytes(66), old.plusSeconds(1));
+        repository.create(inUse);
+        repository.create(free);
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            int deleted = new TransactionTemplate(transactionManager).execute(status -> {
+                repository.findLockedById(inUse.id());
+                try {
+                    return executor.submit(() -> repository.deleteTerminalBefore(NOW, 10)).get(5, TimeUnit.SECONDS);
+                } catch (Exception exception) {
+                    throw new AssertionError("cleanup waited for the locked challenge", exception);
+                }
+            });
+            assertThat(deleted).isEqualTo(1);
+        }
+        assertThat(challengeIds()).containsExactly(inUse.id());
+    }
+
+    @Test
     void appliesDeliveryTransitionsOnlyFromPendingState() {
-        VerificationChallenge sent = pending(bytes(70), bytes(71), bytes(72), NOW);
-        VerificationChallenge failed = pending(bytes(73), bytes(74), bytes(75), NOW.plusSeconds(2));
-        VerificationChallenge invalidated = pending(bytes(76), null, bytes(77), NOW);
+        VerificationChallenge sent = pending(bytes(70), bytes(72), NOW);
+        VerificationChallenge failed = pending(bytes(73), bytes(75), NOW.plusSeconds(2));
+        VerificationChallenge invalidated = pending(bytes(76), bytes(77), NOW);
         repository.create(sent);
         repository.create(failed);
         repository.create(invalidated);
@@ -200,7 +230,7 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
 
     @Test
     void storesFailedAttemptsAndAVerificationWithoutReadingTheLockedRowAgain() {
-        VerificationChallenge challenge = pending(bytes(80), bytes(81), bytes(82), NOW);
+        VerificationChallenge challenge = pending(bytes(80), bytes(82), NOW);
         repository.create(challenge);
         repository.markSent(challenge.id(), NOW.plusSeconds(1));
         TransactionTemplate transactions = new TransactionTemplate(transactionManager);
@@ -217,7 +247,7 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
         assertThat(integer("attempt_count", challenge.id())).isEqualTo(1);
         assertThat(timestamp("verified_at", challenge.id())).isEqualTo(NOW.plusSeconds(5));
         assertThat(text("delivery_status", challenge.id())).isEqualTo("sent");
-        assertThatThrownBy(() -> repository.recordFailedAttempt(pending(bytes(83), null, bytes(84), NOW)))
+        assertThatThrownBy(() -> repository.recordFailedAttempt(pending(bytes(83), bytes(84), NOW)))
                 .isInstanceOf(InvalidDataAccessApiUsageException.class)
                 .hasMessageContaining("email verification challenge does not exist");
     }
@@ -227,7 +257,7 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
         Instant cutoff = NOW.minus(Duration.ofHours(24));
         Instant old = cutoff.minus(Duration.ofHours(24));
         Instant longLived = NOW.plus(Duration.ofDays(30));
-        VerificationChallenge expired = pending(bytes(90), null, bytes(91), old);
+        VerificationChallenge expired = pending(bytes(90), bytes(91), old);
         VerificationChallenge verified = withExpiry(stored(
                 bytes(92), VerificationPurpose.RESTRICTED_RESOURCE_ACCESS, old.plusSeconds(1),
                 EmailDeliveryStatus.SENT, old.plusSeconds(2), null
@@ -252,7 +282,7 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
                 bytes(97), VerificationPurpose.RESTRICTED_RESOURCE_ACCESS, cutoff,
                 EmailDeliveryStatus.FAILED, null, null
         );
-        VerificationChallenge active = pending(bytes(98), null, bytes(99), NOW);
+        VerificationChallenge active = pending(bytes(98), bytes(99), NOW);
         for (VerificationChallenge challenge : List.of(
                 failed, active, verified, failedAfterCutoff, expired, verifiedAfterCutoff, invalidated, oldButOpen
         )) {
@@ -325,7 +355,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
 
     private static VerificationChallenge pending(
             byte[] emailFingerprint,
-            byte[] requesterFingerprint,
             byte[] digest,
             Instant createdAt
     ) {
@@ -333,7 +362,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
                 UUID.randomUUID(),
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 emailFingerprint,
-                requesterFingerprint,
                 digest,
                 5,
                 createdAt.plusSeconds(300),
@@ -354,7 +382,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
                 UUID.randomUUID(),
                 purpose,
                 emailFingerprint,
-                null,
                 bytes(100),
                 0,
                 5,
@@ -373,7 +400,6 @@ class JpaEmailVerificationChallengeRepositoryIntegrationTest {
                 challenge.id(),
                 challenge.purpose(),
                 challenge.emailFingerprint(),
-                challenge.requesterFingerprint(),
                 challenge.otpDigest(),
                 challenge.attemptCount(),
                 challenge.maxAttempts(),

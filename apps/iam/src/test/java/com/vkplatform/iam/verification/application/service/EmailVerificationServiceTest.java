@@ -5,8 +5,8 @@ import com.vkplatform.iam.verification.api.command.StartSignInEmailVerification;
 import com.vkplatform.iam.verification.api.command.VerifyEmailCode;
 import com.vkplatform.iam.verification.api.result.EmailVerified;
 import com.vkplatform.iam.verification.api.result.VerificationChallengeStarted;
+import com.vkplatform.iam.verification.application.port.out.ActiveChallengeExistsException;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeGenerator;
 import com.vkplatform.iam.verification.application.port.out.VerificationCodeHasher;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
@@ -72,7 +72,6 @@ class EmailVerificationServiceTest {
     );
 
     private EmailVerificationChallengeRepository challenges;
-    private EmailVerificationOperationGuardRepository operationGuards;
     private VerificationStartRateLimiter rateLimiter;
     private RecordingTransactions transactions;
     private RecordingSender sender;
@@ -82,7 +81,6 @@ class EmailVerificationServiceTest {
     @BeforeEach
     void setUp() {
         challenges = mock(EmailVerificationChallengeRepository.class);
-        operationGuards = mock(EmailVerificationOperationGuardRepository.class);
         rateLimiter = mock(VerificationStartRateLimiter.class);
         when(rateLimiter.acquire(any(), any(), any())).thenReturn(Optional.empty());
         transactions = new RecordingTransactions();
@@ -90,7 +88,6 @@ class EmailVerificationServiceTest {
         hasher = new RecordingHasher();
         service = new EmailVerificationService(
                 challenges,
-                operationGuards,
                 rateLimiter,
                 transactions,
                 sender,
@@ -119,7 +116,6 @@ class EmailVerificationServiceTest {
                 result.id(),
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 EMAIL_FINGERPRINT,
-                REQUESTER_FINGERPRINT,
                 CODE_DIGEST,
                 5,
                 NOW.plusSeconds(300),
@@ -138,12 +134,11 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void passesTheLimitsThenLocksTheGuardAndReplacesActiveChallenges() {
+    void passesTheLimitsThenReplacesActiveChallenges() {
         UUID id = service.start(restrictedStart("192.0.2.15")).id();
 
-        InOrder order = inOrder(rateLimiter, operationGuards, challenges);
+        InOrder order = inOrder(rateLimiter, challenges);
         order.verify(rateLimiter).acquire(eq(id), aryEq(EMAIL_FINGERPRINT), aryEq(REQUESTER_FINGERPRINT));
-        order.verify(operationGuards).lock();
         order.verify(challenges).invalidateActive(
                 aryEq(EMAIL_FINGERPRINT),
                 eq(VerificationPurpose.RESTRICTED_RESOURCE_ACCESS),
@@ -160,7 +155,6 @@ class EmailVerificationServiceTest {
         service.start(restrictedStart("192.0.2.15"));
 
         assertThat(events).containsExactly(
-                "lock in transaction 1",
                 "create in transaction 1",
                 "send outside a transaction",
                 "mark sent outside a transaction"
@@ -169,14 +163,13 @@ class EmailVerificationServiceTest {
     }
 
     @Test
-    void omitsTheRequesterFingerprintWhenNoAddressIsAvailable() {
+    void skipsTheVisitorLimitsWhenNoAddressIsAvailable() {
         service.start(new StartEmailVerification(
                 "reader@example.com",
                 "restricted_resource_access",
                 " "
         ));
 
-        assertThat(created().requesterFingerprint()).isNull();
         assertThat(hasher.requesterAddress).isNull();
         verify(rateLimiter).acquire(any(), aryEq(EMAIL_FINGERPRINT), isNull());
     }
@@ -198,7 +191,7 @@ class EmailVerificationServiceTest {
 
         assertThat(transactions.started()).isZero();
         assertThat(sender.recipient).isNull();
-        verifyNoInteractions(challenges, operationGuards, rateLimiter);
+        verifyNoInteractions(challenges, rateLimiter);
     }
 
     @Test
@@ -217,7 +210,6 @@ class EmailVerificationServiceTest {
         verify(challenges).markFailed(createdId);
         verify(challenges, never()).markSent(any(), any());
         assertThat(events).containsExactly(
-                "lock in transaction 1",
                 "create in transaction 1",
                 "send outside a transaction",
                 "mark failed outside a transaction"
@@ -250,6 +242,20 @@ class EmailVerificationServiceTest {
                 });
 
         assertNothingStarted();
+    }
+
+    @Test
+    void aStartThatLosesTheRaceIsRateLimitedAndSendsNothing() {
+        doThrow(new ActiveChallengeExistsException(null)).when(challenges).create(any());
+
+        assertThatThrownBy(() -> service.start(restrictedStart("192.0.2.15")))
+                .isInstanceOfSatisfying(VerificationFailure.class, failure -> {
+                    assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
+                    assertThat(failure.retryAt()).isEqualTo(NOW.plusSeconds(60));
+                });
+
+        assertThat(sender.recipient).isNull();
+        assertThat(transactions.rolledBack()).isEqualTo(1);
     }
 
     @Test
@@ -399,18 +405,17 @@ class EmailVerificationServiceTest {
                         assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.INVALID_CODE_FORMAT));
 
         assertThat(transactions.started()).isZero();
-        verifyNoInteractions(challenges, operationGuards, rateLimiter);
+        verifyNoInteractions(challenges, rateLimiter);
     }
 
     private void assertNothingStarted() {
         assertThat(transactions.started()).isZero();
         assertThat(sender.recipient).isNull();
-        verifyNoInteractions(challenges, operationGuards);
+        verifyNoInteractions(challenges);
     }
 
     private List<String> recordTransactionStates() {
         List<String> events = new ArrayList<>();
-        doAnswer(invocation -> events.add("lock " + transactions.state())).when(operationGuards).lock();
         doAnswer(invocation -> events.add("create " + transactions.state())).when(challenges).create(any());
         doAnswer(invocation -> events.add("mark sent " + transactions.state()))
                 .when(challenges).markSent(any(), any());
@@ -454,7 +459,6 @@ class EmailVerificationServiceTest {
                 ID,
                 purpose,
                 EMAIL_FINGERPRINT,
-                REQUESTER_FINGERPRINT,
                 otpDigest,
                 attemptCount,
                 5,

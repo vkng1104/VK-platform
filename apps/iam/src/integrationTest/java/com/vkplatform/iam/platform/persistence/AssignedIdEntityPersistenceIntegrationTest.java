@@ -122,7 +122,6 @@ class AssignedIdEntityPersistenceIntegrationTest {
                 UUID.randomUUID(),
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 new byte[32],
-                null,
                 new byte[32],
                 5,
                 NOW.plusSeconds(600),

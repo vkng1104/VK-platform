@@ -4,8 +4,8 @@ import com.vkplatform.iam.verification.api.command.StartEmailVerification;
 import com.vkplatform.iam.verification.api.command.VerifyEmailCode;
 import com.vkplatform.iam.verification.api.result.VerificationChallengeStarted;
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.application.port.out.VerificationEmailSender;
+import com.vkplatform.iam.verification.domain.EmailAddress;
 import com.vkplatform.iam.verification.domain.VerificationChallenge;
 import com.vkplatform.iam.verification.domain.VerificationCode;
 import com.vkplatform.iam.verification.domain.VerificationFailure;
@@ -39,13 +39,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Runs the verification services against the real repositories and PostgreSQL to prove their
- * transaction boundaries: the operation guard serializes starts and cleanup batches, the
+ * transaction boundaries: starts leave one active challenge, cleanup batches never overlap, the
  * challenge lock serializes code attempts, and each flow stays within its statement budget.
  */
 @SpringBootTest(properties = {
@@ -57,12 +58,13 @@ class EmailVerificationTransactionIntegrationTest {
     private static final String EMAIL = "reader@example.com";
     private static final String REQUESTER = "192.0.2.15";
     private static final String CODE = "123456";
+    private static final HmacVerificationCodeHasher HASHER = new HmacVerificationCodeHasher(
+            "an-otp-pepper-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8),
+            "a-fingerprint-key-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8)
+    );
 
     @Autowired
     private EmailVerificationChallengeRepository challenges;
-
-    @Autowired
-    private EmailVerificationOperationGuardRepository operationGuards;
 
     @Autowired
     private VerificationPolicy policy;
@@ -90,10 +92,44 @@ class EmailVerificationTransactionIntegrationTest {
 
         runConcurrently(() -> startedOrReplaced(service), () -> startedOrReplaced(service));
 
-        assertThat(jdbcTemplate.queryForList(
-                "SELECT invalidated_at IS NULL FROM iam_identity.email_verification_challenges",
-                Boolean.class
-        )).containsExactlyInAnyOrder(true, false);
+        assertThat(activeChallenges()).hasSize(1);
+    }
+
+    @Test
+    void aStartThatLosesTheRaceIsRateLimitedAndSendsNothing() throws Exception {
+        List<VerificationCode> sent = new ArrayList<>();
+        EmailVerificationService loser = service((recipient, code, expiresAt) -> sent.add(code));
+        UUID winner = UUID.randomUUID();
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<?> losing = new TransactionTemplate(transactionManager).execute(status -> {
+                jdbcTemplate.update("""
+                        INSERT INTO iam_identity.email_verification_challenges (
+                            id, purpose, email_fingerprint, otp_digest, max_attempts,
+                            expires_at, resend_not_before, delivery_status, created_at
+                        ) VALUES (?, 'restricted_resource_access', ?, ?, 5, ?, ?, 'pending', ?)
+                        """,
+                        winner,
+                        HASHER.emailFingerprint(new EmailAddress(EMAIL)),
+                        bytes(1),
+                        NOW.plusSeconds(300).atOffset(ZoneOffset.UTC),
+                        NOW.plusSeconds(60).atOffset(ZoneOffset.UTC),
+                        NOW.atOffset(ZoneOffset.UTC)
+                );
+                Future<?> start = executor.submit(() -> loser.start(start()));
+                awaitBlockedStatement();
+                return start;
+            });
+
+            assertThatThrownBy(() -> losing.get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(VerificationFailure.class, failure -> {
+                        assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
+                        assertThat(failure.retryAt()).isEqualTo(NOW.plusSeconds(60));
+                    });
+        }
+        assertThat(sent).isEmpty();
+        assertThat(activeChallenges()).containsExactly(winner);
     }
 
     @Test
@@ -133,7 +169,7 @@ class EmailVerificationTransactionIntegrationTest {
     }
 
     @Test
-    void concurrentCleanupWorkersSerializeBoundedBatchesWithoutDeletingActiveRows() throws Exception {
+    void concurrentCleanupWorkersDeleteSeparateBatchesWithoutDeletingActiveRows() throws Exception {
         Instant old = NOW.minus(Duration.ofDays(2));
         for (int index = 0; index < 6; index++) {
             VerificationChallenge terminal = challenge(70 + index, old.plusSeconds(index));
@@ -164,7 +200,7 @@ class EmailVerificationTransactionIntegrationTest {
         statistics().clear();
         UUID id = service.start(start()).id();
         assertThat(statementsBeforeDelivery).singleElement()
-                .satisfies(registration -> assertThat(registration).isLessThanOrEqualTo(4));
+                .satisfies(registration -> assertThat(registration).isLessThanOrEqualTo(2));
 
         statistics().clear();
         service.verify(new VerifyEmailCode(id.toString(), CODE));
@@ -175,22 +211,18 @@ class EmailVerificationTransactionIntegrationTest {
         challenges.markFailed(cleanupCandidate.id());
         statistics().clear();
         assertThat(cleanup(1).cleanupOnce()).isEqualTo(1);
-        assertThat(statistics().getPrepareStatementCount()).isLessThanOrEqualTo(3);
+        assertThat(statistics().getPrepareStatementCount()).isLessThanOrEqualTo(2);
     }
 
     private EmailVerificationService service(VerificationEmailSender sender) {
         return new EmailVerificationService(
                 challenges,
-                operationGuards,
                 (startId, emailFingerprint, requesterFingerprint) -> Optional.empty(),
                 new TransactionTemplate(transactionManager),
                 sender,
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 () -> new VerificationCode(CODE),
-                new HmacVerificationCodeHasher(
-                        "an-otp-pepper-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8),
-                        "a-fingerprint-key-with-at-least-32-bytes".getBytes(StandardCharsets.UTF_8)
-                ),
+                HASHER,
                 policy
         );
     }
@@ -198,8 +230,6 @@ class EmailVerificationTransactionIntegrationTest {
     private EmailVerificationCleanupService cleanup(int batchSize) {
         return new EmailVerificationCleanupService(
                 challenges,
-                operationGuards,
-                new TransactionTemplate(transactionManager),
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 Duration.ofHours(24),
                 batchSize
@@ -211,6 +241,9 @@ class EmailVerificationTransactionIntegrationTest {
         try {
             service.start(start());
             return true;
+        } catch (VerificationFailure failure) {
+            assertThat(failure.reason()).isEqualTo(VerificationFailure.Reason.RATE_LIMITED);
+            return false;
         } catch (IllegalStateException replaced) {
             return false;
         }
@@ -236,12 +269,28 @@ class EmailVerificationTransactionIntegrationTest {
                 VerificationPurpose.RESTRICTED_RESOURCE_ACCESS,
                 bytes(seed),
                 bytes(seed + 1),
-                bytes(seed + 2),
                 5,
                 createdAt.plusSeconds(300),
                 createdAt.plusSeconds(60),
                 createdAt
         );
+    }
+
+    private List<UUID> activeChallenges() {
+        return jdbcTemplate.queryForList("""
+                SELECT id FROM iam_identity.email_verification_challenges
+                WHERE verified_at IS NULL AND invalidated_at IS NULL
+                """, UUID.class);
+    }
+
+    private void awaitBlockedStatement() {
+        for (int attempt = 0; attempt < 500; attempt++) {
+            if (jdbcTemplate.queryForObject("SELECT count(*) FROM pg_locks WHERE NOT granted", Integer.class) > 0) {
+                return;
+            }
+            LockSupport.parkNanos(Duration.ofMillis(10).toNanos());
+        }
+        throw new AssertionError("the second start did not wait for the first");
     }
 
     private int attemptCount(UUID id) {

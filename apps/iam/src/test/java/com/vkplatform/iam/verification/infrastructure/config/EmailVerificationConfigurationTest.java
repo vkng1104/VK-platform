@@ -1,10 +1,8 @@
 package com.vkplatform.iam.verification.infrastructure.config;
 
 import com.vkplatform.iam.verification.application.port.out.EmailVerificationChallengeRepository;
-import com.vkplatform.iam.verification.application.port.out.EmailVerificationOperationGuardRepository;
 import com.vkplatform.iam.verification.domain.VerificationPolicy;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -63,17 +61,12 @@ class EmailVerificationConfigurationTest {
     }
 
     @Test
-    void cleanupRetentionCannotUndercutTheGlobalThrottleWindow() {
-        VerificationPolicy policy = limits(3).toPolicy();
+    void rejectsCleanupSettingsThatAreNotPositive() {
         EmailVerificationChallengeRepository challenges = mock(EmailVerificationChallengeRepository.class);
-        EmailVerificationOperationGuardRepository operationGuards = mock(EmailVerificationOperationGuardRepository.class);
-        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         Clock clock = Clock.fixed(Instant.parse("2026-10-09T03:00:00Z"), ZoneOffset.UTC);
 
         assertThatThrownBy(() -> configuration.emailVerificationCleanupService(
                 challenges,
-                operationGuards,
-                transactionManager,
                 clock,
                 properties(
                         "sender@example.com",
@@ -82,15 +75,12 @@ class EmailVerificationConfigurationTest {
                         "refresh",
                         secret(),
                         secret(),
-                        Duration.ofHours(23),
+                        Duration.ZERO,
                         100
-                ),
-                policy
+                )
         )).hasMessageContaining("EMAIL_VERIFICATION_RETENTION");
         assertThatThrownBy(() -> configuration.emailVerificationCleanupService(
                 challenges,
-                operationGuards,
-                transactionManager,
                 clock,
                 properties(
                         "sender@example.com",
@@ -101,8 +91,7 @@ class EmailVerificationConfigurationTest {
                         secret(),
                         Duration.ofHours(24),
                         0
-                ),
-                policy
+                )
         )).hasMessageContaining("EMAIL_VERIFICATION_CLEANUP_BATCH_SIZE");
     }
 
