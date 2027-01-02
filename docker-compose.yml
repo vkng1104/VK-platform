@@ -128,7 +128,7 @@ services:
     build:
       context: ./apps/iam
       target: development
-    environment:
+    environment: &iam-environment
       IAM_PORT: 8081
       IAM_DATABASE_URL: jdbc:postgresql://iam-postgres:5432/vk_platform_iam
       IAM_DATABASE_USERNAME: vk_platform_iam
@@ -140,6 +140,37 @@ services:
       GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
       EMAIL_OTP_PEPPER: ${EMAIL_OTP_PEPPER:-}
       EMAIL_RATE_LIMIT_SECRET: ${EMAIL_RATE_LIMIT_SECRET:-}
+      # The web server uses IAM's browser session for one call, so keep it in memory only briefly.
+      IAM_BROWSER_SESSION_TIMEOUT: ${IAM_BROWSER_SESSION_TIMEOUT:-PT5M}
+      # A name without a value is passed from .env. If .env lacks it, application.yml decides.
+      IAM_AUTHENTICATION_AUDIENCE:
+      IAM_AUTHENTICATION_GRANT_TTL:
+      IAM_SESSION_ENABLED:
+      IAM_SESSION_COOKIE_NAME:
+      IAM_SESSION_COOKIE_SECURE:
+      IAM_ABSOLUTE_SESSION_TTL:
+      IAM_BFF_CLIENT_ID:
+      IAM_BFF_CLIENT_SECRET:
+      IAM_BFF_ORIGIN:
+      IAM_OAUTH_ENABLED:
+      IAM_OAUTH_ISSUER:
+      IAM_OAUTH_AUDIENCE:
+      IAM_OAUTH_LOGIN_URI:
+      IAM_OAUTH_BFF_REDIRECT_URI:
+      IAM_OAUTH_JWKS_CACHE_TTL:
+      IAM_OAUTH_AUTHORIZATION_CODE_TTL:
+      IAM_OAUTH_ACCESS_TOKEN_TTL:
+      IAM_OAUTH_REFRESH_TOKEN_TTL:
+      IAM_SERVICE_CLIENT_ID:
+      IAM_SERVICE_CLIENT_SECRET:
+      IAM_OAUTH_SERVICE_AUDIENCE:
+      IAM_SERVICE_CLIENT_SCOPES:
+      IAM_SIGNING_KEY_PROTECTION_KEYS:
+      IAM_SIGNING_KEY_PROTECTION_VERSION:
+      IAM_SIGNING_KEY_PUBLICATION_SAFETY_OVERLAP:
+      IAM_SIGNING_KEY_RETIREMENT_ENABLED:
+      IAM_SIGNING_KEY_RETIREMENT_INITIAL_DELAY:
+      IAM_SIGNING_KEY_RETIREMENT_INTERVAL:
     ports:
       - "${IAM_PORT:-8081}:8081"
     volumes:
@@ -153,6 +184,36 @@ services:
       interval: 3s
       timeout: 3s
       retries: 15
+      # The first start downloads Gradle dependencies, which alone can take longer than the retries.
+      start_period: 2m
+
+  # Runs one IAM operator command; docs/runbook.md lists them. It uses the built application, not
+  # Gradle and the mounted source, so it also works while the `iam` service is running.
+  iam-operator:
+    image: vk-platform-iam:operator
+    profiles: ["tools"]
+    build:
+      context: ./apps/iam
+      target: runtime
+    environment:
+      <<: *iam-environment
+      IAM_SESSION_ENABLED: "true"
+      IAM_OAUTH_ENABLED: "true"
+      IAM_SIGNING_KEY_RETIREMENT_ENABLED: "false"
+      IAM_OAUTH_SIGNING_KEY_ID:
+      IAM_OAUTH_SIGNING_PRIVATE_KEY_PKCS8_BASE64:
+      IAM_OAUTH_SIGNING_PUBLIC_KEY_X509_BASE64:
+      IAM_OPERATOR_OPERATION:
+      IAM_OPERATOR_ACTOR:
+      IAM_OPERATOR_OPERATION_ID:
+      IAM_OPERATOR_KEY_ID:
+      IAM_OPERATOR_CLIENT_ID:
+      IAM_OPERATOR_CLIENT_SECRET:
+      IAM_OPERATOR_CLIENT_SECRET_EXPIRES_AT:
+      IAM_OPERATOR_BATCH_SIZE:
+    depends_on:
+      iam-postgres:
+        condition: service_healthy
 
   web:
     image: node:22-alpine

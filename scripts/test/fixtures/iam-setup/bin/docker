@@ -1,0 +1,27 @@
+#!/bin/sh
+
+# Stands in for Docker in iam-local-setup_test.sh. It records every call and plays one operator
+# container, which completes its operation unless FAILING_OPERATION names it.
+
+set -eu
+
+printf '%s\n' "$*" >>"$FAKE_DOCKER_DIRECTORY/calls"
+
+case "$1" in
+  compose)
+    printf '%s\n' "$*" | sed -n 's/.*IAM_OPERATOR_OPERATION=\([a-z-]*\).*/\1/p' >"$FAKE_DOCKER_DIRECTORY/operation"
+    printf '%s' "$IAM_OAUTH_SIGNING_PRIVATE_KEY_PKCS8_BASE64" >"$FAKE_DOCKER_DIRECTORY/private"
+    printf '%s' "$IAM_OAUTH_SIGNING_PUBLIC_KEY_X509_BASE64" >"$FAKE_DOCKER_DIRECTORY/public"
+    printf '%s' "${IAM_BFF_CLIENT_SECRET-}" >"$FAKE_DOCKER_DIRECTORY/exported-secret"
+    ;;
+  logs)
+    if [ "$(cat "$FAKE_DOCKER_DIRECTORY/operation")" = "${FAILING_OPERATION:-}" ]; then
+      echo "the operation failed"
+    else
+      echo "Completed explicit IAM operation"
+    fi
+    ;;
+  inspect)
+    echo false
+    ;;
+esac

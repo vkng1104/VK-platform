@@ -102,6 +102,9 @@ jobs:
       - name: Run backend integration tests in Docker
         run: make test-integration
 
+      - name: Sign in through IAM and call the API
+        run: make test-iam-login
+
   setup:
     name: Local and CI setup tests
     needs: changes

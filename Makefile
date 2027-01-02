@@ -1,10 +1,10 @@
 TEST_COMPOSE_PROJECT ?= vk-platform-test
 SOURCE_ENV ?=
 
-.PHONY: install dev dev-reset dev-prepare dev-web dev-api dev-iam dev-ai ai-prepare ai-status ai-stop dev-monitor down logs \
+.PHONY: install dev dev-reset dev-prepare dev-web dev-api dev-iam dev-ai ai-prepare ai-status ai-stop iam-setup dev-monitor down logs \
 	db-migrate-up db-migrate-down db-migrate-iam-up db-seed db-seed-local build \
 	build-ai lint lint-web lint-api lint-iam lint-ai typecheck test test-setup test-web test-api test-iam test-ai \
-	test-integration generate-persistence check-persistence-generation \
+	test-integration test-iam-login generate-persistence check-persistence-generation \
 	check-persistence-boundaries test-persistence check-persistence dbdiagram check-dbdiagram check
 
 install:
@@ -52,6 +52,12 @@ ai-stop:
 	@docker compose --profile ai stop ai >/dev/null 2>&1 || \
 		echo "AI container is already stopped or Docker is unavailable."
 	./scripts/ollama-lifecycle.sh stop
+
+iam-setup:
+	./scripts/iam-local-setup.sh secrets
+	$(MAKE) dev-prepare
+	docker compose --profile tools build iam-operator
+	./scripts/iam-local-setup.sh register
 
 dev-monitor:
 	docker compose logs --follow api iam
@@ -143,6 +149,9 @@ test-integration:
 		fi; \
 		docker compose --project-name $(TEST_COMPOSE_PROJECT) --profile test down --volumes --remove-orphans; \
 		exit $$status
+
+test-iam-login:
+	./scripts/test/iam-login_test.sh
 
 generate-persistence:
 	./scripts/generate-persistence.sh

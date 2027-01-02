@@ -18,6 +18,8 @@ make -n dev-ai AI_INTERNAL_TOKEN=example AI_EMBEDDING_MODEL=example >/dev/null
 make -n ai-prepare AI_INTERNAL_TOKEN=example AI_EMBEDDING_MODEL=example >/dev/null
 make -n ai-status >/dev/null
 make -n ai-stop AI_EMBEDDING_MODEL=example >/dev/null
+make -n iam-setup >/dev/null
+make -n test-iam-login >/dev/null
 make -n lint-ai >/dev/null
 make -n test-ai >/dev/null
 make -n build-ai >/dev/null
@@ -96,6 +98,7 @@ fi
 "$repository_root/scripts/test/repository-policy_test.sh"
 "$repository_root/scripts/test/db-seed-local_test.sh"
 "$repository_root/scripts/test/ollama-lifecycle_test.sh"
+"$repository_root/scripts/test/iam-local-setup_test.sh"
 "$repository_root/scripts/test/changed-areas_test.sh"
 "$repository_root/scripts/test/dbdiagram_test.sh"
 

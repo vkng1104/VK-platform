@@ -11,6 +11,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationServerMetadataClaimNames;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientCredentialsAuthenticationToken;
@@ -25,6 +26,7 @@ import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.util.Set;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(
@@ -32,6 +34,13 @@ import org.springframework.transaction.PlatformTransactionManager;
         havingValue = "true"
 )
 public class OAuthAuthorizationServerConfiguration {
+    private static final Set<String> REFUSED_ENDPOINT_CLAIMS = Set.of(
+            OAuth2AuthorizationServerMetadataClaimNames.INTROSPECTION_ENDPOINT,
+            OAuth2AuthorizationServerMetadataClaimNames.INTROSPECTION_ENDPOINT_AUTH_METHODS_SUPPORTED,
+            OAuth2AuthorizationServerMetadataClaimNames.REVOCATION_ENDPOINT,
+            OAuth2AuthorizationServerMetadataClaimNames.REVOCATION_ENDPOINT_AUTH_METHODS_SUPPORTED
+    );
+
     @Bean
     @Order(1)
     SecurityFilterChain authorizationServerSecurityFilterChain(
@@ -56,9 +65,20 @@ public class OAuthAuthorizationServerConfiguration {
                                 .filter(OAuth2ClientCredentialsAuthenticationProvider.class::isInstance)
                                 .map(OAuth2ClientCredentialsAuthenticationProvider.class::cast)
                                 .forEach(OAuthAuthorizationServerConfiguration::requireExplicitScope)))
+                        .authorizationServerMetadataEndpoint(endpoint -> endpoint
+                                .authorizationServerMetadataCustomizer(metadata -> metadata
+                                        .claims(claims -> claims.keySet().removeAll(REFUSED_ENDPOINT_CLAIMS))
+                                )
+                        )
                 )
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/.well-known/oauth-authorization-server").permitAll()
+                        // No client needs these. Sending a used refresh token to either one would
+                        // end its session as if the token had been stolen.
+                        .requestMatchers(
+                                settings.getTokenIntrospectionEndpoint(),
+                                settings.getTokenRevocationEndpoint()
+                        ).denyAll()
                         .anyRequest().authenticated()
                 )
                 .headers(headers -> headers

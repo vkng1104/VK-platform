@@ -145,6 +145,19 @@ The authentication routes bind the same hardened challenge lifecycle to the inte
 
 Verification-email copy lives under `apps/iam/src/main/resources/mail/`. Subject, plain-text, and HTML templates use `{{CODE}}` and `{{EXPIRES_AT}}` placeholders and are packaged in the IAM application, so deployment does not require mounting template files.
 
+## IAM login
+
+IAM can turn a verified email code into a 30-day session with short-lived access tokens, which the Go API accepts on protected routes. This is off by default. To turn it on locally, configure email as described above, then run:
+
+```bash
+make iam-setup
+make dev
+```
+
+`make iam-setup` adds the missing IAM secrets to `.env`, stores a signing key and the OAuth clients in IAM's database, and sets `IAM_SESSION_ENABLED` and `IAM_OAUTH_ENABLED` to `true`. Run it again after `make dev-reset`. If your shell loads `.env` by itself, reload it before `make dev`.
+
+`docs/runbook.md` covers key rotation, leaked keys and client secrets.
+
 ### IAM OAuth client operations
 
 Apply IAM migrations through V11 before running the operator. V11 preserves historical authorization references as disabled registrations when the original client is missing. Use distinct BFF and service IDs of up to 120 characters. Client secrets must be nonblank and contain 32–72 UTF-8 bytes.
