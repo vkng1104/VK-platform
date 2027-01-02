@@ -6,6 +6,7 @@ const defaultTimeoutMs = 5_000;
 export interface IamRequestOptions {
   baseUrl?: string;
   fetcher?: typeof fetch;
+  headers?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -137,6 +138,7 @@ export async function postIamJson<T>(
       headers: {
         accept: "application/json",
         "content-type": "application/json",
+        ...options?.headers,
       },
       body: JSON.stringify(body),
     },
@@ -144,6 +146,13 @@ export async function postIamJson<T>(
   );
 
   return (await response.json()) as T;
+}
+
+export function basicAuthorization(
+  clientId: string,
+  clientSecret: string,
+): string {
+  return `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
 }
 
 /** Logs what kind of failure it was, never its text: that could quote a response with tokens. */

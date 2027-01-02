@@ -8,12 +8,14 @@ import {
   type EmailChallengePayload,
 } from "@/lib/email-code.server";
 import {
+  basicAuthorization,
   postIamJson,
   requestIam,
   requiredString,
   requiredTimestamp,
   type IamRequestOptions,
 } from "@/lib/iam-api.server";
+import { visitorHeaders } from "@/lib/visitor-address.server";
 
 import type { Session } from "./session.server";
 import type { AuthSettings } from "./settings.server";
@@ -45,7 +47,7 @@ export async function startSignIn(
   const payload = await postIamJson<StartChallengeEnvelope>(
     "/api/v1/authentication/challenges",
     { email },
-    options,
+    { ...options, headers: await visitorHeaders() },
   );
 
   return readEmailChallenge(payload.challenge);
@@ -214,8 +216,4 @@ async function requestTokens(
     refreshToken: requiredString(payload.refresh_token),
     obtainedAt,
   };
-}
-
-function basicAuthorization(clientId: string, clientSecret: string): string {
-  return `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
 }

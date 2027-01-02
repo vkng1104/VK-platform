@@ -233,6 +233,7 @@ services:
       IAM_BFF_CLIENT_SECRET: ${IAM_BFF_CLIENT_SECRET:-}
       IAM_OAUTH_BFF_REDIRECT_URI: ${IAM_OAUTH_BFF_REDIRECT_URI:-http://localhost:3000/api/auth/callback}
       WEB_SESSION_KEY: ${WEB_SESSION_KEY:-}
+      WEB_TRUSTED_PROXY_HOPS: ${WEB_TRUSTED_PROXY_HOPS:-0}
     ports:
       - "${WEB_PORT:-3000}:3000"
     volumes:

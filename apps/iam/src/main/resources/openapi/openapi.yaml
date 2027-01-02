@@ -203,6 +203,15 @@ paths:
         body is limited to 4 KiB and must contain exactly one JSON object with no
         unknown fields. This operation is documented but disabled for execution
         in the hosted Swagger UI.
+
+        Each visitor has their own limit. The web server sends its client
+        credentials and the visitor's address in `X-Visitor-Address`. Without
+        valid credentials the header is ignored and the caller's own address counts.
+      security:
+        - {}
+        - bffClientAuth: []
+      parameters:
+        - $ref: "#/components/parameters/VisitorAddress"
       requestBody:
         required: true
         content:
@@ -287,6 +296,15 @@ paths:
       description: |
         Sends a six-digit sign-in code without retaining the raw email address.
         The request body is limited to 4 KiB and rejects unknown fields.
+
+        Each visitor has their own limit. The web server sends its client
+        credentials and the visitor's address in `X-Visitor-Address`. Without
+        valid credentials the header is ignored and the caller's own address counts.
+      security:
+        - {}
+        - bffClientAuth: []
+      parameters:
+        - $ref: "#/components/parameters/VisitorAddress"
       requestBody:
         required: true
         content:
@@ -535,6 +553,16 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    VisitorAddress:
+      name: X-Visitor-Address
+      in: header
+      description: |
+        IP address of the visitor the web server is asking for. When it is missing or
+        invalid, no per-visitor limit applies. Email and total limits still do.
+      schema:
+        type: string
+      example: 203.0.113.7
   headers:
     RequestID:
       description: Server-generated identifier for correlating a request with API logs.

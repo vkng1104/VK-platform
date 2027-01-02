@@ -11,6 +11,7 @@ import {
   requiredTimestamp,
   type IamRequestOptions,
 } from "@/lib/iam-api.server";
+import { visitorHeaders } from "@/lib/visitor-address.server";
 
 export const cvVerificationPurpose = "restricted_resource_access" as const;
 
@@ -39,7 +40,7 @@ export async function startEmailVerification(
   const payload = await postIamJson<StartVerificationEnvelope>(
     "/api/v1/email-verifications",
     { email, purpose: cvVerificationPurpose },
-    options,
+    { ...options, headers: await visitorHeaders() },
   );
 
   return readEmailChallenge(payload.verification);

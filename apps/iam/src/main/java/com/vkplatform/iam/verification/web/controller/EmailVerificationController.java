@@ -1,5 +1,6 @@
 package com.vkplatform.iam.verification.web.controller;
 
+import com.vkplatform.iam.platform.web.VisitorAddress;
 import com.vkplatform.iam.verification.api.EmailVerificationOperations;
 import com.vkplatform.iam.verification.api.result.EmailVerified;
 import com.vkplatform.iam.verification.api.result.VerificationChallengeStarted;
@@ -39,7 +40,7 @@ public class EmailVerificationController {
             HttpServletRequest servletRequest
     ) {
         VerificationChallengeStarted result = operations.start(
-                mapper.toCommand(request, servletRequest.getRemoteAddr())
+                mapper.toCommand(request, VisitorAddress.of(servletRequest))
         );
         return ResponseEntity.accepted()
                 .cacheControl(CacheControl.noStore())

@@ -12,8 +12,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Base64;
 
 final class BffClientAuthenticationFilter extends OncePerRequestFilter {
     private final SessionProperties properties;
@@ -41,10 +39,7 @@ final class BffClientAuthenticationFilter extends OncePerRequestFilter {
             reject(response, request, HttpServletResponse.SC_FORBIDDEN, "UNTRUSTED_REQUEST_ORIGIN");
             return;
         }
-        ClientCredential credential = credential(request.getHeader(HttpHeaders.AUTHORIZATION));
-        if (credential == null
-                || !constantTimeEquals(properties.bffClientId(), credential.clientId())
-                || !constantTimeEquals(properties.bffClientSecret(), credential.secret())) {
+        if (!BffCredentials.present(request, properties)) {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"iam-bff\"");
             reject(response, request, HttpServletResponse.SC_UNAUTHORIZED, "BFF_AUTHENTICATION_REQUIRED");
             return;
@@ -83,32 +78,6 @@ final class BffClientAuthenticationFilter extends OncePerRequestFilter {
         return "https".equalsIgnoreCase(value.getScheme()) ? 443 : 80;
     }
 
-    private static boolean constantTimeEquals(String expected, String supplied) {
-        return MessageDigest.isEqual(
-                expected.getBytes(StandardCharsets.UTF_8),
-                supplied.getBytes(StandardCharsets.UTF_8)
-        );
-    }
-
-    private static ClientCredential credential(String authorization) {
-        if (authorization == null || !authorization.regionMatches(true, 0, "Basic ", 0, 6)) {
-            return null;
-        }
-        try {
-            String decoded = new String(
-                    Base64.getDecoder().decode(authorization.substring(6).strip()),
-                    StandardCharsets.UTF_8
-            );
-            int separator = decoded.indexOf(':');
-            if (separator <= 0 || separator == decoded.length() - 1) {
-                return null;
-            }
-            return new ClientCredential(decoded.substring(0, separator), decoded.substring(separator + 1));
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
-    }
-
     private static void reject(
             HttpServletResponse response,
             HttpServletRequest request,
@@ -123,8 +92,5 @@ final class BffClientAuthenticationFilter extends OncePerRequestFilter {
                 + "\"message\":\"The trusted BFF request could not be authenticated.\","
                 + "\"request_id\":\"" + RequestContext.requestId(request) + "\","
                 + "\"retryable\":false}");
-    }
-
-    private record ClientCredential(String clientId, String secret) {
     }
 }

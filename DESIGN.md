@@ -252,6 +252,21 @@ The Next.js server signs in to IAM for the visitor and keeps the tokens in one e
 - IAM ends a session when its refresh token is used twice. `refreshSession` lets simultaneous requests share one call, but only within one process. Run a single web instance until sessions move to a shared store.
 - Do not show who is signed in from the root layout. Reading the cookie there would render every page on each request.
 
+### Visitor addresses
+
+IAM limits how many emailed codes one visitor can request, but only the Next.js server calls it. The server therefore passes on the visitor's address:
+
+```text
+browser -> trusted proxies             each adds the address it was called from to x-forwarded-for
+  -> lib/visitor-address.server.ts     counts WEB_TRUSTED_PROXY_HOPS entries from the right
+  -> IAM VisitorAddressFilter          accepts X-Visitor-Address only with the web server's credentials
+  -> VisitorAddress.of(request)        what controllers pass to the limits
+```
+
+- Never read `x-forwarded-for` anywhere else. Entries left of the trusted ones may be typed by the visitor, and Next.js keeps them.
+- Change `WEB_TRUSTED_PROXY_HOPS` in the same release that adds or removes a proxy. Too high lets visitors choose their address; too low makes them share the proxy's.
+- With no known address, only the per-email and total limits apply.
+
 ## 7. AI Retrieval Runtime
 
 The first AI use case is semantic retrieval over the published project catalog:

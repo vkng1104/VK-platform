@@ -82,7 +82,9 @@ public class EmailVerificationExceptionHandler {
                     null
             );
             case RATE_LIMITED -> {
-                long retryAfter = Math.max(1, Duration.between(clock.instant(), failure.retryAt()).toSeconds());
+                // Rounded up, so that waiting this long is always enough.
+                Duration wait = Duration.between(clock.instant(), failure.retryAt());
+                long retryAfter = Math.max(1, wait.plusNanos(999_999_999).toSeconds());
                 yield response(
                         request,
                         HttpStatus.TOO_MANY_REQUESTS,

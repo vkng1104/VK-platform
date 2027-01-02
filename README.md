@@ -141,6 +141,8 @@ POST /api/v1/authentication/challenges/{id}/verify
 
 The start request accepts an email and the supported `restricted_resource_access` purpose. Codes expire after five minutes, allow five attempts, enforce resend and destination/requester/global throttles, and can succeed only once.
 
+The requester is the visitor. Behind a proxy, set `WEB_TRUSTED_PROXY_HOPS` to the number of proxies that add to `x-forwarded-for` (1 for a load balancer, 2 for Cloudflare and a load balancer), so that the web app can pass the visitor's address to IAM. It also needs `IAM_BFF_CLIENT_SECRET` and `IAM_SESSION_ENABLED=true`, which `make iam-setup` sets; without them all visitors share one limit. With the default of 0, as in local development, no per-visitor limit applies.
+
 The authentication routes bind the same hardened challenge lifecycle to the internal `sign_in` purpose. A successful sign-in verification resolves one account for the normalized email fingerprint and returns a five-minute, audience-bound one-time grant. IAM stores only the grant's SHA-256 digest; raw emails and raw grants are not persisted. `IAM_AUTHENTICATION_AUDIENCE` and `IAM_AUTHENTICATION_GRANT_TTL` configure the intended consumer and lifetime.
 
 Verification-email copy lives under `apps/iam/src/main/resources/mail/`. Subject, plain-text, and HTML templates use `{{CODE}}` and `{{EXPIRES_AT}}` placeholders and are packaged in the IAM application, so deployment does not require mounting template files.

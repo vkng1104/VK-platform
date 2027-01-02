@@ -2,6 +2,7 @@ package com.vkplatform.iam.session.infrastructure.config;
 
 import com.vkplatform.iam.session.application.service.AuthenticationSessionValidationService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -33,6 +34,14 @@ public class SessionSecurityConfiguration {
     @Bean
     SessionAuthenticationStrategy browserSessionAuthenticationStrategy() {
         return new ChangeSessionIdAuthenticationStrategy();
+    }
+
+    /** Covers only the two requests that send a code, because only those count visitors. */
+    @Bean
+    FilterRegistrationBean<VisitorAddressFilter> visitorAddressFilter(SessionProperties properties) {
+        var registration = new FilterRegistrationBean<>(new VisitorAddressFilter(properties));
+        registration.addUrlPatterns("/api/v1/authentication/challenges", "/api/v1/email-verifications");
+        return registration;
     }
 
     @Bean

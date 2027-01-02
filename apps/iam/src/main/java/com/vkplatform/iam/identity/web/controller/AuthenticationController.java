@@ -9,6 +9,7 @@ import com.vkplatform.iam.identity.web.dto.StartAuthenticationChallengeRequest;
 import com.vkplatform.iam.identity.web.dto.VerifyAuthenticationChallengeRequest;
 import com.vkplatform.iam.identity.web.mapper.IdentityHttpMapper;
 import com.vkplatform.iam.platform.web.RequestContext;
+import com.vkplatform.iam.platform.web.VisitorAddress;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -40,7 +41,7 @@ public class AuthenticationController {
             HttpServletRequest servletRequest
     ) {
         AuthenticationChallengeStarted result = operations.startSignIn(
-                mapper.toCommand(request, servletRequest.getRemoteAddr())
+                mapper.toCommand(request, VisitorAddress.of(servletRequest))
         );
         return ResponseEntity.accepted()
                 .cacheControl(CacheControl.noStore())
